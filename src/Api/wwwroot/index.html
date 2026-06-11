@@ -41,6 +41,8 @@
   input { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
   input:focus { outline: 2px solid #bcd6f5; }
   input:disabled { background: #f0f2f5; color: var(--muted); }
+  input.campo-erro, select.campo-erro { border-color: var(--err); background: #fff5f5; }
+  .campos label.lbl-erro > span { color: var(--err); font-weight: 600; }
   .pend { margin: 12px 0 0; padding: 0; list-style: none; }
   .pend li { font-size: 12.5px; color: var(--warn); padding: 3px 0 3px 22px; position: relative; }
   .pend li::before { content: "✗"; position: absolute; left: 4px; font-weight: 700; color: var(--err); }
@@ -61,7 +63,30 @@
   <h1>Regularização de Notas sem Ordem de Compra</h1>
   <span>Upload das NFs → rascunhos → conferência → grava no Protheus (MATA120)</span>
   <span class="mock-tag" id="mockTag" hidden>MODO DEMONSTRAÇÃO (mocks)</span>
+  <span id="userBox" class="muted" style="margin-left:auto;color:#cfe0f5;display:none;align-items:center;gap:10px">
+    <span id="userNome"></span>
+    <button class="ghost" id="btnNovoUsuario" style="color:#cfe0f5;border-color:#cfe0f5" hidden onclick="abrirNovoUsuario()">+ Usuário</button>
+    <button class="ghost" style="color:#cfe0f5;border-color:#cfe0f5" onclick="sair()">Sair</button>
+  </span>
 </header>
+
+<!-- Login / cadastro inicial -->
+<div id="authOverlay" style="position:fixed;inset:0;background:#0d2c54;display:none;align-items:center;justify-content:center;z-index:100">
+  <div style="background:#fff;border-radius:12px;padding:32px;width:380px;max-width:92vw">
+    <h2 id="authTitulo" style="margin:0 0 4px;font-size:17px">Entrar</h2>
+    <p id="authSub" class="muted" style="margin:0 0 16px"></p>
+    <div id="authCampos" style="display:flex;flex-direction:column;gap:10px">
+      <input id="a-nome" placeholder="Nome completo" hidden>
+      <input id="a-email" type="email" placeholder="E-mail" hidden>
+      <input id="a-login" placeholder="Login" autocomplete="username">
+      <input id="a-senha" type="password" placeholder="Senha" autocomplete="current-password">
+      <select id="a-perfil" hidden><option value="Comprador">Comprador</option><option value="Admin">Administrador</option></select>
+    </div>
+    <div id="authErro" style="color:var(--err);font-size:12.5px;margin-top:10px"></div>
+    <button id="authBtn" style="width:100%;margin-top:14px;padding:10px" onclick="authAcao()">Entrar</button>
+    <div style="margin-top:10px;text-align:center"><a href="#" id="authCancelar" class="muted" hidden onclick="modoLogin();return false">cancelar</a></div>
+  </div>
+</div>
 <main>
   <div class="cards" id="dash"></div>
 
@@ -71,6 +96,21 @@
       Arraste os arquivos aqui ou <u>clique para selecionar</u>
       <input type="file" id="file" accept=".xml,.pdf" multiple hidden>
     </div>
+  </section>
+
+  <section id="secMonitor">
+    <h2>1.5 · Agente de pasta <span class="muted">(importa automaticamente arquivos novos da pasta informada)</span></h2>
+    <div class="campos" style="margin-top:6px">
+      <label style="grid-column:span 2"><span>Pasta monitorada</span><input id="m-pasta" placeholder="ex.: C:\NotasRecebidas"></label>
+      <label><span>Intervalo (segundos)</span><input id="m-intervalo" type="number" min="5" value="10"></label>
+      <label><span>&nbsp;</span>
+        <span style="display:flex;gap:8px">
+          <button id="m-toggle" onclick="salvarMonitor()">Ativar monitoramento</button>
+        </span>
+      </label>
+    </div>
+    <div id="m-status" class="muted" style="margin-top:10px"></div>
+    <ul id="m-eventos" class="muted" style="margin:8px 0 0;padding-left:18px;font-size:12px;max-height:140px;overflow:auto"></ul>
   </section>
 
   <section id="secRascunhos">
@@ -101,10 +141,125 @@ function toast(msg, ms = 4500) {
   toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// ---------- Autenticação ----------
+let usuarioAtual = null;
+let authModo = 'login'; // login | bootstrap | novoUsuario
+
+async function apiFetch(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { mostrarLogin(); throw new Error('Sessão expirada — entre novamente.'); }
+  return r;
+}
+
+async function iniciarAuth() {
+  const me = await fetch('/api/auth/me');
+  if (me.ok) { usuarioAtual = await me.json(); autenticado(); return; }
+  const setup = await fetch('/api/auth/setup').then(r => r.json());
+  if (setup.precisaSetup) modoBootstrap(); else modoLogin();
+  document.getElementById('authOverlay').style.display = 'flex';
+}
+
+function mostrarLogin() {
+  usuarioAtual = null;
+  document.getElementById('userBox').style.display = 'none';
+  modoLogin();
+  document.getElementById('authOverlay').style.display = 'flex';
+}
+
+function setAuthUi(titulo, sub, botao, mostraCadastro, mostraPerfil, mostraCancelar) {
+  document.getElementById('authTitulo').textContent = titulo;
+  document.getElementById('authSub').textContent = sub;
+  document.getElementById('authBtn').textContent = botao;
+  document.getElementById('a-nome').hidden = !mostraCadastro;
+  document.getElementById('a-email').hidden = !mostraCadastro;
+  document.getElementById('a-perfil').hidden = !mostraPerfil;
+  document.getElementById('authCancelar').hidden = !mostraCancelar;
+  document.getElementById('authErro').textContent = '';
+}
+function modoLogin() { authModo = 'login'; setAuthUi('Entrar', 'Acesso restrito — informe suas credenciais.', 'Entrar', false, false, false); }
+function modoBootstrap() { authModo = 'bootstrap'; setAuthUi('Primeiro acesso', 'Nenhum usuário cadastrado: crie a conta do administrador.', 'Criar administrador e entrar', true, false, false); }
+function abrirNovoUsuario() { authModo = 'novoUsuario'; setAuthUi('Novo usuário', 'Cadastro de usuário (somente administradores).', 'Cadastrar usuário', true, true, true); document.getElementById('authOverlay').style.display = 'flex'; }
+
+async function authAcao() {
+  const v = id => document.getElementById(id).value.trim();
+  const erroEl = document.getElementById('authErro');
+  erroEl.textContent = '';
+  try {
+    if (authModo === 'login') {
+      const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: v('a-login'), senha: document.getElementById('a-senha').value }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.erro ?? (r.status === 429 ? 'Muitas tentativas — aguarde 1 minuto.' : 'Falha no login.'));
+      usuarioAtual = data; autenticado();
+    } else {
+      const body = { nome: v('a-nome'), email: v('a-email'), login: v('a-login'), senha: document.getElementById('a-senha').value, perfil: document.getElementById('a-perfil').value };
+      const r = await fetch('/api/auth/registrar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.erro ?? 'Falha no cadastro.');
+      if (authModo === 'bootstrap') {
+        const l = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: body.login, senha: body.senha }) });
+        usuarioAtual = await l.json(); autenticado();
+      } else {
+        toast(`Usuário ${data.login} (${data.perfil}) cadastrado.`);
+        document.getElementById('authOverlay').style.display = 'none';
+      }
+      ['a-nome','a-email','a-login','a-senha'].forEach(id => document.getElementById(id).value = '');
+    }
+  } catch (e) { erroEl.textContent = e.message; }
+}
+
+function autenticado() {
+  document.getElementById('authOverlay').style.display = 'none';
+  document.getElementById('a-senha').value = '';
+  const box = document.getElementById('userBox');
+  box.style.display = 'flex';
+  document.getElementById('userNome').textContent = `${usuarioAtual.nome} (${usuarioAtual.perfil})`;
+  document.getElementById('btnNovoUsuario').hidden = usuarioAtual.perfil !== 'Admin';
+  carregarTudo();
+  carregarMonitor();
+}
+
+async function sair() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  location.reload();
+}
+
+// ---------- Monitor de pasta ----------
+let monitorAtivo = false;
+async function carregarMonitor() {
+  try {
+    const m = await (await apiFetch('/api/monitor')).json();
+    monitorAtivo = m.ativo;
+    if (document.activeElement?.id !== 'm-pasta') document.getElementById('m-pasta').value = m.pasta ?? '';
+    if (document.activeElement?.id !== 'm-intervalo') document.getElementById('m-intervalo').value = m.intervaloSegundos || 10;
+    document.getElementById('m-toggle').textContent = m.ativo ? 'Desativar monitoramento' : 'Ativar monitoramento';
+    document.getElementById('m-status').innerHTML = m.ativo
+      ? `<span class="badge b-ok">ATIVO</span> vigiando <b>${esc(m.pasta)}</b> a cada ${m.intervaloSegundos}s · última varredura: ${m.ultimaVarredura ? new Date(m.ultimaVarredura).toLocaleTimeString('pt-BR') : '—'} · processados: ${m.arquivosProcessados} · erros: ${m.arquivosComErro}`
+      : '<span class="badge b-warn">INATIVO</span> informe a pasta e ative para importar arquivos automaticamente.';
+    document.getElementById('m-eventos').innerHTML = (m.eventos ?? []).slice(0, 12).map(e => `<li>${esc(e)}</li>`).join('');
+  } catch { /* sem sessão */ }
+}
+
+async function salvarMonitor() {
+  const body = {
+    pasta: document.getElementById('m-pasta').value.trim(),
+    intervaloSegundos: parseInt(document.getElementById('m-intervalo').value) || 10,
+    ativo: !monitorAtivo
+  };
+  try {
+    const r = await apiFetch('/api/monitor', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 403 ? 'Apenas administradores podem configurar o monitor.' : (data.erro ?? 'Falha ao salvar.'));
+    toast(body.ativo ? 'Monitoramento ativado.' : 'Monitoramento desativado.');
+  } catch (e) { toast(e.message); }
+  carregarMonitor();
+}
+setInterval(() => { if (usuarioAtual) { carregarMonitor(); carregarTudo(); } }, 10000);
+
 async function carregarTudo() {
+  if (!usuarioAtual) return;
   const [dash, ords] = await Promise.all([
-    fetch('/api/dashboard').then(r => r.json()),
-    fetch('/api/ordens').then(r => r.json()),
+    apiFetch('/api/dashboard').then(r => r.json()),
+    apiFetch('/api/ordens').then(r => r.json()),
   ]);
   ordens = ords;
   renderDash(dash);
@@ -125,10 +280,10 @@ function renderDash(d) {
   document.getElementById('dash').innerHTML =
     card(d.notasRecebidas, 'NFs recebidas') +
     card(d.rascunhosPendentes, 'Rascunhos em conferência') +
-    card(d.comPendencias, 'Com pendências') +
+    card(d.aptasEnvioAutomatico, 'Aptas p/ envio automático') +
+    card(d.comPendencias, 'Sinalizadas p/ revisão') +
     card(d.pedidosCriados, 'Pedidos no Protheus') +
-    card(fmt(d.valorTotalRegularizado), 'Valor regularizado') +
-    card(d.minutosEconomizados + ' min', 'Tempo economizado');
+    card(fmt(d.valorTotalRegularizado), 'Valor regularizado');
 }
 const card = (n, l) => `<div class="card"><div class="num">${n}</div><div class="lbl">${l}</div></div>`;
 
@@ -147,9 +302,9 @@ function renderLista() {
         <td>${fmt(o.valorTotal)}</td>
         <td>${o.status === 'ErroEnvio'
               ? '<span class="badge b-err">Erro no envio</span>'
-              : o.podeSubmeter
-                ? '<span class="badge b-ok">Pronto para submeter</span>'
-                : `<span class="badge b-warn">${o.pendencias.length} pendência(s)</span>`}</td>
+              : o.prontaParaEnvioAutomatico
+                ? '<span class="badge b-ok">✓ Apta p/ envio automático</span>'
+                : `<span class="badge b-err">✗ Requisitos pendentes (${o.ultimaValidacao ? o.ultimaValidacao.falhas : o.pendencias.length})</span>`}</td>
         <td><button class="ghost">Abrir conferência →</button></td>
       </tr>`).join('')}
   </table>`;
@@ -174,11 +329,17 @@ function renderDetalhe(o) {
   el.hidden = false;
   const pronto = o.podeSubmeter;
   const dtEntrega = o.dataEntrega ? o.dataEntrega.substring(0, 10) : '';
+  // Sinalização dos campos que reprovam na validação (borda vermelha + rótulo destacado)
+  const falhou = campo => o.ultimaValidacao?.campos?.some(c => !c.ok && c.campo.startsWith(campo)) ?? false;
+  const cls = campo => falhou(campo) ? 'campo-erro' : '';
+  const lbl = campo => falhou(campo) ? 'lbl-erro' : '';
   el.innerHTML = `
     <div class="detTopo">
       <button class="voltar" onclick="fecharDetalhe()">← Voltar à lista</button>
       <strong style="font-size:15px">Conferência — NF ${esc(o.numeroNota) || '—'}</strong>
-      <span class="badge ${pronto ? 'b-ok' : 'b-warn'}">${pronto ? 'Pronto para submeter' : o.pendencias.length + ' pendência(s)'}</span>
+      ${o.prontaParaEnvioAutomatico
+        ? '<span class="badge b-ok">✓ Apta p/ envio automático</span>'
+        : `<span class="badge b-err">✗ Requisitos mínimos pendentes</span>`}
       ${o.status === 'ErroEnvio' ? '<span class="badge b-err">Erro no envio — tente novamente</span>' : ''}
       <span style="margin-left:auto;font-weight:700;font-size:15px">${fmt(o.valorTotal)}</span>
     </div>
@@ -186,10 +347,10 @@ function renderDetalhe(o) {
 
     <div class="campos">
       <label><span>Filial (C7_FILIAL) <b>*</b></span><input id="fil-${o.id}" value="${esc(o.filial)}"></label>
-      <label><span>Fornecedor (C7_FORNECE) <b>*</b></span><input id="forn-${o.id}" value="${esc(o.codigoFornecedor)}" placeholder="cód. SA2" ${o.codigoFornecedor ? 'disabled' : ''}></label>
+      <label class="${lbl('C7_FORNECE')}"><span>Fornecedor (C7_FORNECE) <b>*</b></span><input class="${cls('C7_FORNECE')}" id="forn-${o.id}" value="${esc(o.codigoFornecedor)}" placeholder="cód. SA2" ${o.codigoFornecedor ? 'disabled' : ''}></label>
       <label><span>Loja (C7_LOJA) <b>*</b></span><input id="loja-${o.id}" value="${esc(o.lojaFornecedor)}" disabled></label>
-      <label><span>Cond. pagamento (C7_CONDPAG) <b>*</b></span><input id="cond-${o.id}" value="${esc(o.condicaoPagamento)}" placeholder="ex.: 028"></label>
-      <label><span>Centro de custo (C7_CC) <b>*</b></span><input id="cc-${o.id}" value="${esc(o.centroCusto)}" placeholder="ex.: CC-1010"></label>
+      <label class="${lbl('C7_CONDPAG')}"><span>Cond. pagamento (C7_CONDPAG) <b>*</b></span><input class="${cls('C7_CONDPAG')}" id="cond-${o.id}" value="${esc(o.condicaoPagamento)}" placeholder="ex.: 028"></label>
+      <label class="${lbl('C7_CC')}"><span>Centro de custo (C7_CC) <b>*</b></span><input class="${cls('C7_CC')}" id="cc-${o.id}" value="${esc(o.centroCusto)}" placeholder="ex.: CC-1010"></label>
       <label><span>Armazém (C7_LOCAL)</span><input id="arm-${o.id}" value="${esc(o.armazem)}"></label>
       <label><span>Data de entrega (C7_DATPRF)</span><input id="dt-${o.id}" type="date" value="${dtEntrega}"></label>
       <label><span>Observações (C7_OBS)</span><input id="obs-${o.id}" value="${esc(o.observacoes)}" placeholder="opcional"></label>
@@ -222,14 +383,35 @@ function renderDetalhe(o) {
       ? `<ul class="pend">${o.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`
       : '<div class="okmsg">✓ Todas as informações exigidas pelo Protheus estão preenchidas e validadas.</div>'}
 
-    <div id="val-${o.id}"></div>
+    <div id="val-${o.id}">${o.ultimaValidacao ? htmlValidacao(o.ultimaValidacao) : ''}</div>
 
     <div style="margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <button class="ghost" onclick="validar('${o.id}')">Validar com a API do Protheus</button>
+      <button class="ghost" onclick="validar('${o.id}')">Revalidar com a API do Protheus</button>
       <button class="submit" ${pronto || o.status === 'ErroEnvio' ? '' : 'disabled'} onclick="submeter('${o.id}')">
         Submeter → gravar pedido no Protheus
       </button>
       <a class="muted" href="/api/ordens/${o.id}/protheus" target="_blank">pré-visualizar arquivo MATA120</a>
+    </div>`;
+}
+
+function htmlValidacao(rel) {
+  return `
+    <div style="margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:12px">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">
+        <strong style="font-size:13px">Validação do arquivo × API do Protheus</strong>
+        <span class="badge ${rel.aprovado ? 'b-ok' : 'b-err'}">${rel.aprovado ? 'APROVADO — pode gravar' : rel.falhas + ' divergência(s)'}</span>
+      </div>
+      <table>
+        <tr><th>Campo</th><th>Valor no arquivo</th><th>Retorno do Protheus</th><th></th><th>Mensagem</th></tr>
+        ${rel.campos.map(c => `
+          <tr>
+            <td>${esc(c.campo)}</td>
+            <td>${esc(c.valorEnviado) || '—'}</td>
+            <td>${esc(c.valorProtheus) || '—'}</td>
+            <td>${c.ok ? '<span class="badge b-ok">✓</span>' : '<span class="badge b-err">✗</span>'}</td>
+            <td class="muted">${esc(c.mensagem)}</td>
+          </tr>`).join('')}
+      </table>
     </div>`;
 }
 
@@ -312,27 +494,11 @@ async function validar(id) {
   const el = document.getElementById(`val-${id}`);
   el.innerHTML = '<div class="muted" style="margin-top:12px">Validando contra a API do Protheus…</div>';
   try {
-    const r = await fetch(`/api/ordens/${id}/validacao`);
+    const r = await apiFetch(`/api/ordens/${id}/validacao`);
     const rel = await r.json();
     if (!r.ok) throw new Error(rel.erro ?? 'Falha na validação.');
-    el.innerHTML = `
-      <div style="margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:12px">
-        <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">
-          <strong style="font-size:13px">Validação do arquivo × API do Protheus</strong>
-          <span class="badge ${rel.aprovado ? 'b-ok' : 'b-err'}">${rel.aprovado ? 'APROVADO — pode gravar' : rel.falhas + ' divergência(s)'}</span>
-        </div>
-        <table>
-          <tr><th>Campo</th><th>Valor no arquivo</th><th>Retorno do Protheus</th><th></th><th>Mensagem</th></tr>
-          ${rel.campos.map(c => `
-            <tr>
-              <td>${esc(c.campo)}</td>
-              <td>${esc(c.valorEnviado) || '—'}</td>
-              <td>${esc(c.valorProtheus) || '—'}</td>
-              <td>${c.ok ? '<span class="badge b-ok">✓</span>' : '<span class="badge b-err">✗</span>'}</td>
-              <td class="muted">${esc(c.mensagem)}</td>
-            </tr>`).join('')}
-        </table>
-      </div>`;
+    el.innerHTML = htmlValidacao(rel);
+    carregarTudo();
   } catch (e) { el.innerHTML = ''; toast(e.message); }
 }
 
@@ -365,7 +531,8 @@ async function enviarTodos(files) {
   carregarTudo();
 }
 
-carregarTudo();
+document.getElementById('a-senha').addEventListener('keydown', e => { if (e.key === 'Enter') authAcao(); });
+iniciarAuth();
 </script>
 </body>
 </html>

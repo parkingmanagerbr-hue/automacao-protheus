@@ -10,7 +10,13 @@ namespace IntegracaoProtheusParadigma.Api.Application;
 /// (fornecedor existe? produto existe?) e gerar automaticamente o rascunho de
 /// ordem de compra com as pendências para o comprador completar.
 /// </summary>
-public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store, ILogger<ProcessarNotaService> logger)
+public class ProcessarNotaService(
+    IProtheusClient protheus,
+    ValidacaoProtheusService validacaoService,
+    SubmeterOrdemService submeterService,
+    IConfiguration config,
+    InMemoryStore store,
+    ILogger<ProcessarNotaService> logger)
 {
     public async Task<(NotaFiscal Nota, OrdemCompra Rascunho)> ProcessarAsync(Stream arquivo, string nomeArquivo, CancellationToken ct = default)
     {
@@ -103,8 +109,40 @@ public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store,
         };
 
         store.Ordens[rascunho.Id] = rascunho;
-        logger.LogInformation("NF {Numero} processada: {Itens} itens, rascunho {Rascunho} gerado com {Pendencias} pendência(s)",
-            nota.Numero, nota.Itens.Count, rascunho.Id, rascunho.Pendencias.Count);
+
+        // Verificação automática dos requisitos mínimos contra a API do Protheus.
+        // O resultado fica gravado no rascunho e sinaliza, na lista e na revisão,
+        // quais campos impedem o envio.
+        rascunho.UltimaValidacao = await validacaoService.ValidarAsync(rascunho.Id, ct);
+
+        if (rascunho.ProntaParaEnvioAutomatico)
+        {
+            if (config.GetValue("Protheus:EnvioAutomatico", false))
+            {
+                // Pipeline de envio automático — só ativa com a conexão real configurada.
+                try
+                {
+                    await submeterService.SubmeterAsync(rascunho.Id, ct);
+                    logger.LogInformation("NF {Numero}: pedido {Pedido} criado automaticamente no Protheus", nota.Numero, rascunho.NumeroProtheus);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "NF {Numero}: falha no envio automático — mantida para revisão manual", nota.Numero);
+                    nota.Alertas.Add($"Envio automático falhou ({ex.Message}) — revisar e submeter manualmente.");
+                }
+            }
+            else
+            {
+                nota.Alertas.Add("Nota apta para envio automático ao Protheus — envio desabilitado (aguardando conexão).");
+            }
+        }
+        else if (rascunho.UltimaValidacao.Falhas > 0)
+        {
+            nota.Alertas.Add($"Nota NÃO reúne os requisitos mínimos para envio: {rascunho.UltimaValidacao.Falhas} campo(s) sinalizado(s) para revisão.");
+        }
+
+        logger.LogInformation("NF {Numero} processada: {Itens} itens, rascunho com {Pendencias} pendência(s), validação {Validacao}",
+            nota.Numero, nota.Itens.Count, rascunho.Pendencias.Count, rascunho.UltimaValidacao.Aprovado ? "APROVADA" : "REPROVADA");
         return (nota, rascunho);
     }
 }

@@ -35,6 +35,13 @@ public class OrdemCompra
     /// <summary>Arquivo gerado na submissão — payload MATA120 (ExecAuto) para gravar no Protheus.</summary>
     public string? PayloadProtheus { get; set; }
 
+    /// <summary>Último relatório de validação contra a API do Protheus (gerado no upload/monitoramento e na revisão).</summary>
+    public RelatorioValidacao? UltimaValidacao { get; set; }
+
+    /// <summary>Reúne todos os requisitos mínimos para o envio automático ao Protheus.</summary>
+    public bool ProntaParaEnvioAutomatico =>
+        Status == StatusOrdem.Rascunho && Pendencias.Count == 0 && UltimaValidacao?.Aprovado == true;
+
     public StatusOrdem Status { get; set; } = StatusOrdem.Rascunho;
     public DateTime CriadaEm { get; set; } = DateTime.UtcNow;
     public DateTime? SubmetidaEm { get; set; }
