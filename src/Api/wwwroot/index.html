@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Integração Protheus × Paradigma — Protótipo</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #fff; --border: #e1e6ec; --text: #1c2733; --muted: #67768a;
+    --primary: #0a5dc2; --ok: #1d8a4e; --warn: #b97a08; --err: #c23a3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: #0d2c54; color: #fff; padding: 16px 28px; display: flex; align-items: baseline; gap: 14px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { font-size: 12px; opacity: .75; }
+  main { max-width: 1100px; margin: 24px auto; padding: 0 20px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card .num { font-size: 26px; font-weight: 700; }
+  .card .lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 22px; }
+  section h2 { margin: 0 0 12px; font-size: 15px; }
+  .drop { border: 2px dashed var(--border); border-radius: 10px; padding: 28px; text-align: center; color: var(--muted); cursor: pointer; transition: .15s; }
+  .drop.over { border-color: var(--primary); background: #eef5fe; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 2px solid var(--border); }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+  .b-warn { background: #fdf3e0; color: var(--warn); }
+  .b-ok { background: #e3f4ea; color: var(--ok); }
+  .b-err { background: #fbe7e7; color: var(--err); }
+  .b-info { background: #e7effb; color: var(--primary); }
+  button { background: var(--primary); color: #fff; border: 0; border-radius: 7px; padding: 8px 16px; font-size: 13px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
+  .alertas { margin: 10px 0 0; padding: 0; list-style: none; }
+  .alertas li { font-size: 12.5px; color: var(--warn); padding: 4px 0 4px 22px; position: relative; }
+  .alertas li::before { content: "⚠"; position: absolute; left: 2px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  #toast { position: fixed; bottom: 24px; right: 24px; background: #1c2733; color: #fff; padding: 12px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: .3s; pointer-events: none; max-width: 420px; }
+  #toast.show { opacity: 1; }
+  details pre { background: #0d2c54; color: #cde3ff; padding: 14px; border-radius: 8px; overflow: auto; font-size: 11.5px; }
+  .mock-tag { background: #fdf3e0; color: var(--warn); font-size: 11px; padding: 3px 10px; border-radius: 20px; margin-left: auto; align-self: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Integração Protheus × Paradigma SRM360</h1>
+  <span>Protótipo — regularização de NF sem ordem de compra</span>
+  <span class="mock-tag" id="mockTag" hidden>MODO DEMONSTRAÇÃO (mocks)</span>
+</header>
+<main>
+  <div class="cards" id="dash"></div>
+
+  <section>
+    <h2>1 · Upload da Nota Fiscal (XML da NF-e ou PDF do DANFE)</h2>
+    <div class="drop" id="drop">
+      Arraste o arquivo aqui ou <u>clique para selecionar</u>
+      <input type="file" id="file" accept=".xml,.pdf" hidden>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Conferência e geração da ordem</h2>
+    <div id="notas" class="muted">Nenhuma nota importada ainda.</div>
+  </section>
+
+  <section>
+    <h2>3 · Ordens enviadas ao Paradigma</h2>
+    <div id="ordens" class="muted">Nenhuma ordem gerada ainda.</div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const fmt = v => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmtQ = v => (v ?? 0).toLocaleString('pt-BR');
+let toastTimer;
+function toast(msg, ms = 4200) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+async function carregarTudo() {
+  const [dash, notas, ordens] = await Promise.all([
+    fetch('/api/dashboard').then(r => r.json()),
+    fetch('/api/notas').then(r => r.json()),
+    fetch('/api/ordens').then(r => r.json()),
+  ]);
+  renderDash(dash); renderNotas(notas); renderOrdens(ordens);
+}
+
+function renderDash(d) {
+  document.getElementById('mockTag').hidden = !d.modoMock;
+  document.getElementById('dash').innerHTML = `
+    ${card(d.notasRecebidas, 'NFs recebidas')}
+    ${card(d.notasSemOc, 'NFs sem OC')}
+    ${card(d.emConferencia, 'Em conferência')}
+    ${card(d.ordensGeradas, 'Ordens geradas')}
+    ${card(fmt(d.valorTotalRegularizado), 'Valor regularizado')}
+    ${card(d.minutosEconomizados + ' min', 'Tempo economizado')}`;
+}
+const card = (n, l) => `<div class="card"><div class="num">${n}</div><div class="lbl">${l}</div></div>`;
+
+function statusBadge(s) {
+  const map = { Recebida: 'b-info', EmConferencia: 'b-warn', OrdemGerada: 'b-ok', Erro: 'b-err' };
+  const lbl = { EmConferencia: 'Em conferência', OrdemGerada: 'Ordem gerada' };
+  return `<span class="badge ${map[s] || 'b-info'}">${lbl[s] || s}</span>`;
+}
+
+function renderNotas(notas) {
+  const el = document.getElementById('notas');
+  if (!notas.length) { el.innerHTML = '<span class="muted">Nenhuma nota importada ainda.</span>'; return; }
+  el.innerHTML = notas.map(n => `
+    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <strong>NF ${n.numero ?? '—'}${n.serie ? ' / ' + n.serie : ''}</strong>
+        ${statusBadge(n.status)}
+        <span class="badge ${n.possuiOrdemCompra ? 'b-ok' : 'b-warn'}">${n.possuiOrdemCompra ? 'Com OC: ' + n.numeroOrdemExistente : 'Sem OC'}</span>
+        <span class="muted">${n.origem === 'PdfDanfe' ? 'PDF (DANFE)' : 'XML NF-e'} · ${n.nomeArquivo}</span>
+        <span style="margin-left:auto;font-weight:600">${fmt(n.valorTotal)}</span>
+      </div>
+      <div class="muted" style="margin-top:6px">
+        Emitente: ${n.nomeEmitente ?? '—'} (CNPJ ${n.cnpjEmitente ?? '—'}) ·
+        Fornecedor Protheus: ${n.fornecedor ? n.fornecedor.codigo + '/' + n.fornecedor.loja + ' — ' + n.fornecedor.razaoSocial + ' · Cond. pgto: ' + (n.fornecedor.descricaoCondicao ?? n.fornecedor.condicaoPagamento ?? '—') : '<span class="badge b-err">não cadastrado</span>'}
+      </div>
+      ${n.itens.length ? `
+      <table style="margin-top:10px">
+        <tr><th>#</th><th>Cód. fornecedor</th><th>Descrição NF</th><th>Produto Protheus</th><th>UM</th><th>Qtde</th><th>Vlr. unit.</th><th>Total</th></tr>
+        ${n.itens.map(i => `
+          <tr>
+            <td>${i.sequencia}</td><td>${i.codigoProdutoFornecedor}</td><td>${i.descricao}</td>
+            <td>${i.produtoVinculado
+                ? `<span class="badge b-ok">${i.codigoProdutoProtheus}</span> ${i.descricaoProtheus ?? ''}`
+                : `<input placeholder="código SB1" style="width:90px" id="v-${n.id}-${i.sequencia}">
+                   <button class="ghost" onclick="vincular('${n.id}', ${i.sequencia})">Vincular</button>`}</td>
+            <td>${i.unidade}</td><td>${fmtQ(i.quantidade)}</td><td>${fmt(i.valorUnitario)}</td><td>${fmt(i.valorTotal)}</td>
+          </tr>`).join('')}
+      </table>` : ''}
+      ${n.alertas.length ? `<ul class="alertas">${n.alertas.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}
+      ${n.status === 'EmConferencia' && !n.possuiOrdemCompra ? `
+        <div style="margin-top:12px">
+          <button onclick="gerarOrdem('${n.id}')">Gerar ordem de compra → Paradigma</button>
+        </div>` : ''}
+    </div>`).join('');
+}
+
+function renderOrdens(ordens) {
+  const el = document.getElementById('ordens');
+  if (!ordens.length) { el.innerHTML = '<span class="muted">Nenhuma ordem gerada ainda.</span>'; return; }
+  el.innerHTML = `<table>
+    <tr><th>Ordem</th><th>Fornecedor</th><th>Cond. pgto</th><th>Valor</th><th>Status</th><th>Protocolo Paradigma</th><th>Mensagem EAI2</th></tr>
+    ${ordens.map(o => `
+      <tr>
+        <td><strong>${o.numero}</strong></td>
+        <td>${o.codigoFornecedor}/${o.lojaFornecedor} — ${o.razaoSocialFornecedor}</td>
+        <td>${o.condicaoPagamento ?? '—'}</td>
+        <td>${fmt(o.valorTotal)}</td>
+        <td><span class="badge ${o.status === 'ErroEnvio' ? 'b-err' : 'b-ok'}">${o.status === 'EnviadaParadigma' ? 'Enviada' : o.status}</span></td>
+        <td class="muted">${o.protocoloParadigma ?? '—'}</td>
+        <td><a href="/api/ordens/${o.id}/eai" target="_blank">ver XML</a></td>
+      </tr>`).join('')}
+  </table>`;
+}
+
+async function vincular(notaId, seq) {
+  const codigo = document.getElementById(`v-${notaId}-${seq}`).value.trim();
+  if (!codigo) return toast('Informe o código do produto Protheus.');
+  const r = await fetch(`/api/notas/${notaId}/itens/${seq}/vincular`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ codigoProduto: codigo })
+  });
+  if (r.ok) { toast(`Item ${seq} vinculado a ${codigo}.`); carregarTudo(); }
+  else toast('Falha ao vincular item.');
+}
+
+async function gerarOrdem(notaId) {
+  const r = await fetch(`/api/notas/${notaId}/gerar-ordem`, { method: 'POST' });
+  const body = await r.json();
+  if (r.ok) toast(`Ordem ${body.numero} enviada ao Paradigma — protocolo ${body.protocoloParadigma}`);
+  else toast(body.erro ?? 'Falha ao gerar ordem.');
+  carregarTudo();
+}
+
+// Upload
+const drop = document.getElementById('drop'), fileInput = document.getElementById('file');
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) enviar(e.dataTransfer.files[0]); };
+fileInput.onchange = () => { if (fileInput.files[0]) enviar(fileInput.files[0]); fileInput.value = ''; };
+
+async function enviar(file) {
+  const fd = new FormData(); fd.append('arquivo', file);
+  toast('Processando ' + file.name + '…');
+  const r = await fetch('/api/notas/upload', { method: 'POST', body: fd });
+  const body = await r.json();
+  if (r.ok) toast(`NF ${body.numero ?? ''} importada — ${body.itens.length} item(ns), ${body.alertas.length} alerta(s).`);
+  else toast(body.erro ?? 'Falha no processamento.');
+  carregarTudo();
+}
+
+carregarTudo();
+</script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe35260699887766000133550010000007771000007779" versao="4.00">
+      <ide>
+        <cUF>35</cUF>
+        <natOp>PRESTACAO DE SERVICO</natOp>
+        <serie>1</serie>
+        <nNF>777</nNF>
+        <dhEmi>2026-06-10T15:05:00-03:00</dhEmi>
+        <tpNF>1</tpNF>
+      </ide>
+      <emit>
+        <CNPJ>99887766000133</CNPJ>
+        <xNome>NOVA TECNOLOGIA SERVICOS LTDA</xNome>
+      </emit>
+      <dest>
+        <CNPJ>55444333000122</CNPJ>
+        <xNome>INDUSTRIA CLIENTE DEMO SA</xNome>
+      </dest>
+      <det nItem="1">
+        <prod>
+          <cProd>SRV-001</cProd>
+          <xProd>SERVICO DE MANUTENCAO PREVENTIVA</xProd>
+          <NCM>00000000</NCM>
+          <CFOP>5933</CFOP>
+          <uCom>UN</uCom>
+          <qCom>1.0000</qCom>
+          <vUnCom>4500.0000</vUnCom>
+          <vProd>4500.00</vProd>
+        </prod>
+      </det>
+      <total>
+        <ICMSTot>
+          <vNF>4500.00</vNF>
+        </ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+</nfeProc>

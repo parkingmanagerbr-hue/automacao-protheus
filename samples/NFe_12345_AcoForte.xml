@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe35260612345678000190550010000123451000123459" versao="4.00">
+      <ide>
+        <cUF>35</cUF>
+        <natOp>VENDA DE MERCADORIA</natOp>
+        <serie>1</serie>
+        <nNF>12345</nNF>
+        <dhEmi>2026-06-08T10:32:00-03:00</dhEmi>
+        <tpNF>1</tpNF>
+      </ide>
+      <emit>
+        <CNPJ>12345678000190</CNPJ>
+        <xNome>ACO FORTE COMERCIO DE METAIS LTDA</xNome>
+      </emit>
+      <dest>
+        <CNPJ>55444333000122</CNPJ>
+        <xNome>INDUSTRIA CLIENTE DEMO SA</xNome>
+      </dest>
+      <det nItem="1">
+        <prod>
+          <cProd>CHP-3MM</cProd>
+          <xProd>CHAPA ACO CARBONO 3MM 1200X3000</xProd>
+          <NCM>72085100</NCM>
+          <CFOP>5102</CFOP>
+          <uCom>KG</uCom>
+          <qCom>850.0000</qCom>
+          <vUnCom>8.9000</vUnCom>
+          <vProd>7565.00</vProd>
+        </prod>
+      </det>
+      <det nItem="2">
+        <prod>
+          <cProd>BRR-12</cProd>
+          <xProd>BARRA REDONDA ACO 1/2 POLEGADA</xProd>
+          <NCM>72142000</NCM>
+          <CFOP>5102</CFOP>
+          <uCom>KG</uCom>
+          <qCom>320.0000</qCom>
+          <vUnCom>11.4500</vUnCom>
+          <vProd>3664.00</vProd>
+        </prod>
+      </det>
+      <total>
+        <ICMSTot>
+          <vNF>11229.00</vNF>
+        </ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+</nfeProc>
