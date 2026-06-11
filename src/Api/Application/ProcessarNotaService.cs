@@ -6,12 +6,13 @@ using IntegracaoProtheusParadigma.Api.Infrastructure.Protheus;
 namespace IntegracaoProtheusParadigma.Api.Application;
 
 /// <summary>
-/// Use case: receber a NF (XML ou PDF), enriquecer com os cadastros do Protheus
-/// e preparar a tela de conferência.
+/// Use case: receber a NF (XML ou PDF), validar contra os cadastros do Protheus
+/// (fornecedor existe? produto existe?) e gerar automaticamente o rascunho de
+/// ordem de compra com as pendências para o comprador completar.
 /// </summary>
 public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store, ILogger<ProcessarNotaService> logger)
 {
-    public async Task<NotaFiscal> ProcessarAsync(Stream arquivo, string nomeArquivo, CancellationToken ct = default)
+    public async Task<(NotaFiscal Nota, OrdemCompra Rascunho)> ProcessarAsync(Stream arquivo, string nomeArquivo, CancellationToken ct = default)
     {
         var ext = Path.GetExtension(nomeArquivo).ToLowerInvariant();
         var nota = ext switch
@@ -26,30 +27,26 @@ public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store,
 
         nota.Status = StatusNota.EmConferencia;
 
-        // Enriquecimento com cadastros Protheus
+        // Validação 1: fornecedor existe no cadastro (SA2)?
         if (!string.IsNullOrEmpty(nota.CnpjEmitente))
         {
             nota.Fornecedor = await protheus.BuscarFornecedorPorCnpjAsync(nota.CnpjEmitente, ct);
             if (nota.Fornecedor is null)
-                nota.Alertas.Add($"Fornecedor CNPJ {nota.CnpjEmitente} não encontrado no Protheus (SA2). Cenário 'fornecedor novo': cadastrar antes de gerar a ordem.");
-            else if (!nota.Fornecedor.FornecedorRecorrente)
-                nota.Alertas.Add("Fornecedor não recorrente — verificar política de compras.");
+                nota.Alertas.Add($"Fornecedor CNPJ {nota.CnpjEmitente} não encontrado no Protheus (SA2).");
         }
         else
         {
             nota.Alertas.Add("CNPJ do emitente não identificado no arquivo.");
         }
 
-        // Verifica se a NF já possui ordem de compra (cenário 'NF com OC')
+        // Validação 2: a NF já tem ordem de compra? (se tiver, não precisa regularizar)
         if (nota.Fornecedor is not null && !string.IsNullOrEmpty(nota.Numero))
         {
             nota.NumeroOrdemExistente = await protheus.BuscarPedidoExistenteAsync(nota.Fornecedor.Codigo, nota.Numero, ct);
             nota.PossuiOrdemCompra = nota.NumeroOrdemExistente is not null;
-            if (!nota.PossuiOrdemCompra)
-                nota.Alertas.Add("NF sem ordem de compra no Protheus — regularização necessária (gerar ordem para o Paradigma).");
         }
 
-        // Vincula itens da NF ao cadastro de produtos (SB1/SA5)
+        // Validação 3: produtos existem no cadastro (SB1/amarração SA5)?
         if (nota.Fornecedor is not null)
         {
             foreach (var item in nota.Itens)
@@ -59,18 +56,41 @@ public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store,
                 {
                     item.CodigoProdutoProtheus = produto.Codigo;
                     item.DescricaoProtheus = produto.Descricao;
-                    if (!string.Equals(item.Unidade, produto.Unidade, StringComparison.OrdinalIgnoreCase))
-                        nota.Alertas.Add($"Item {item.Sequencia}: unidade da NF ({item.Unidade}) difere do cadastro Protheus ({produto.Unidade}).");
-                }
-                else
-                {
-                    nota.Alertas.Add($"Item {item.Sequencia} ({item.CodigoProdutoFornecedor}) sem amarração no Protheus — vincular manualmente na conferência.");
                 }
             }
         }
 
         store.Notas[nota.Id] = nota;
-        logger.LogInformation("NF {Numero} processada: {Itens} itens, {Alertas} alertas", nota.Numero, nota.Itens.Count, nota.Alertas.Count);
-        return nota;
+
+        // Gera o rascunho da ordem de compra automaticamente (não bloqueia por pendência —
+        // o que faltar o comprador completa na conferência antes de submeter).
+        var rascunho = new OrdemCompra
+        {
+            NotaFiscalId = nota.Id,
+            NumeroNota = nota.Numero,
+            CnpjFornecedor = nota.CnpjEmitente,
+            CodigoFornecedor = nota.Fornecedor?.Codigo,
+            LojaFornecedor = nota.Fornecedor?.Loja ?? "01",
+            RazaoSocialFornecedor = nota.Fornecedor?.RazaoSocial ?? nota.NomeEmitente,
+            CondicaoPagamento = nota.Fornecedor?.CondicaoPagamento,
+            ValorTotalNota = nota.ValorTotal,
+            Itens = nota.Itens.Select(i => new ItemOrdemCompra
+            {
+                Sequencia = i.Sequencia,
+                CodigoProdutoFornecedor = i.CodigoProdutoFornecedor,
+                Descricao = i.Descricao,
+                CodigoProduto = i.CodigoProdutoProtheus,
+                DescricaoProtheus = i.DescricaoProtheus,
+                Unidade = i.Unidade,
+                Quantidade = i.Quantidade,
+                ValorUnitario = i.ValorUnitario,
+                ValorTotal = i.ValorTotal
+            }).ToList()
+        };
+
+        store.Ordens[rascunho.Id] = rascunho;
+        logger.LogInformation("NF {Numero} processada: {Itens} itens, rascunho {Rascunho} gerado com {Pendencias} pendência(s)",
+            nota.Numero, nota.Itens.Count, rascunho.Id, rascunho.Pendencias.Count);
+        return (nota, rascunho);
     }
 }

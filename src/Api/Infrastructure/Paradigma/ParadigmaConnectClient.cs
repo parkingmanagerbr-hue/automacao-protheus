@@ -28,7 +28,7 @@ public class ParadigmaConnectClient(HttpClient http, IConfiguration config) : IP
         var body = await resp.Content.ReadAsStringAsync(ct);
 
         // O protocolo real é extraído do envelope de resposta conforme o contrato do Connect Tool.
-        return ExtrairProtocolo(body) ?? $"PRD-{DateTime.UtcNow:yyyyMMddHHmmss}-{ordem.Numero}";
+        return ExtrairProtocolo(body) ?? $"PRD-{DateTime.UtcNow:yyyyMMddHHmmss}-{ordem.NumeroProtheus}";
     }
 
     private static string? ExtrairProtocolo(string soapResponse)

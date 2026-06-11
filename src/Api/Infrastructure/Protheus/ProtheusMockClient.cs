@@ -4,9 +4,9 @@ namespace IntegracaoProtheusParadigma.Api.Infrastructure.Protheus;
 
 /// <summary>
 /// Mock do Protheus para demonstração do protótipo sem ambiente real.
-/// Simula cadastros SA2 (fornecedores), SB1/SA5 (produtos/amarração) e numeração de pedidos.
+/// Simula cadastros SA2 (fornecedores), SB1/SA5 (produtos/amarração) e criação de pedidos (SC7).
 /// </summary>
-public class ProtheusMockClient : IProtheusClient
+public class ProtheusMockClient(ILogger<ProtheusMockClient> logger) : IProtheusClient
 {
     private static int _sequencialPedido = 45120;
 
@@ -17,13 +17,23 @@ public class ProtheusMockClient : IProtheusClient
         new() { Codigo = "000852", Loja = "01", Cnpj = "11222333000144", RazaoSocial = "SERVICOS TECNICOS PRIME EIRELI", CondicaoPagamento = "021", DescricaoCondicao = "21 DIAS", FornecedorRecorrente = false },
     ];
 
-    private static readonly Dictionary<string, ProdutoProtheus> AmarracaoProdutos = new(StringComparer.OrdinalIgnoreCase)
+    // Cadastro SB1 (produtos) — chave: código Protheus
+    private static readonly Dictionary<string, ProdutoProtheus> ProdutosSb1 = new(StringComparer.OrdinalIgnoreCase)
     {
-        // chave: codigoProdutoFornecedor
-        ["CHP-3MM"] = new() { Codigo = "MP0001", Descricao = "CHAPA ACO CARBONO 3MM", Unidade = "KG", Ncm = "72085100" },
-        ["BRR-12"] = new() { Codigo = "MP0002", Descricao = "BARRA REDONDA 1/2 POL", Unidade = "KG", Ncm = "72142000" },
-        ["MTR-5CV"] = new() { Codigo = "EQ0010", Descricao = "MOTOR ELETRICO TRIFASICO 5CV", Unidade = "UN", Ncm = "85015210" },
-        ["CB-FLEX25"] = new() { Codigo = "EL0033", Descricao = "CABO FLEXIVEL 2,5MM2", Unidade = "MT", Ncm = "85444900" },
+        ["MP0001"] = new() { Codigo = "MP0001", Descricao = "CHAPA ACO CARBONO 3MM", Unidade = "KG", Ncm = "72085100" },
+        ["MP0002"] = new() { Codigo = "MP0002", Descricao = "BARRA REDONDA 1/2 POL", Unidade = "KG", Ncm = "72142000" },
+        ["EQ0010"] = new() { Codigo = "EQ0010", Descricao = "MOTOR ELETRICO TRIFASICO 5CV", Unidade = "UN", Ncm = "85015210" },
+        ["EL0033"] = new() { Codigo = "EL0033", Descricao = "CABO FLEXIVEL 2,5MM2", Unidade = "MT", Ncm = "85444900" },
+        ["SV0100"] = new() { Codigo = "SV0100", Descricao = "SERVICO MANUTENCAO INDUSTRIAL", Unidade = "UN", Ncm = null },
+    };
+
+    // Amarração SA5 — chave: código do produto no fornecedor
+    private static readonly Dictionary<string, string> AmarracaoSa5 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["CHP-3MM"] = "MP0001",
+        ["BRR-12"] = "MP0002",
+        ["MTR-5CV"] = "EQ0010",
+        ["CB-FLEX25"] = "EL0033",
     };
 
     public Task<FornecedorProtheus?> BuscarFornecedorPorCnpjAsync(string cnpj, CancellationToken ct = default)
@@ -32,16 +42,22 @@ public class ProtheusMockClient : IProtheusClient
         return Task.FromResult(Fornecedores.FirstOrDefault(f => f.Cnpj == limpo));
     }
 
+    public Task<FornecedorProtheus?> BuscarFornecedorPorCodigoAsync(string codigo, CancellationToken ct = default) =>
+        Task.FromResult(Fornecedores.FirstOrDefault(f => f.Codigo.Equals(codigo, StringComparison.OrdinalIgnoreCase)));
+
     public Task<ProdutoProtheus?> BuscarProdutoAsync(string codigoFornecedor, string codigoProdutoFornecedor, string descricao, CancellationToken ct = default)
     {
-        if (AmarracaoProdutos.TryGetValue(codigoProdutoFornecedor, out var produto))
-            return Task.FromResult<ProdutoProtheus?>(produto);
+        if (AmarracaoSa5.TryGetValue(codigoProdutoFornecedor, out var codigoSb1))
+            return Task.FromResult<ProdutoProtheus?>(ProdutosSb1[codigoSb1]);
 
         // fallback: tenta por descrição aproximada
-        var porDescricao = AmarracaoProdutos.Values.FirstOrDefault(p =>
+        var porDescricao = ProdutosSb1.Values.FirstOrDefault(p =>
             descricao.Contains(p.Descricao.Split(' ')[0], StringComparison.OrdinalIgnoreCase));
         return Task.FromResult(porDescricao);
     }
+
+    public Task<ProdutoProtheus?> BuscarProdutoPorCodigoAsync(string codigoProduto, CancellationToken ct = default) =>
+        Task.FromResult(ProdutosSb1.TryGetValue(codigoProduto, out var p) ? p : null);
 
     public Task<string?> BuscarPedidoExistenteAsync(string codigoFornecedor, string numeroNota, CancellationToken ct = default)
     {
@@ -49,9 +65,11 @@ public class ProtheusMockClient : IProtheusClient
         return Task.FromResult<string?>(null);
     }
 
-    public Task<string> ObterProximoNumeroPedidoAsync(CancellationToken ct = default)
+    public Task<string> CriarPedidoCompraAsync(OrdemCompra ordem, CancellationToken ct = default)
     {
-        var n = Interlocked.Increment(ref _sequencialPedido);
-        return Task.FromResult(n.ToString("D6"));
+        var numero = Interlocked.Increment(ref _sequencialPedido).ToString("D6");
+        logger.LogInformation("MOCK Protheus: pedido de compra {Numero} criado (SC7) — fornecedor {Fornecedor}, {Itens} itens, total {Total:C}",
+            numero, ordem.CodigoFornecedor, ordem.Itens.Count, ordem.ValorTotal);
+        return Task.FromResult(numero);
     }
 }

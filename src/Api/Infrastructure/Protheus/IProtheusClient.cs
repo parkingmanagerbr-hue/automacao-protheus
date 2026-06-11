@@ -10,14 +10,19 @@ public interface IProtheusClient
 {
     Task<FornecedorProtheus?> BuscarFornecedorPorCnpjAsync(string cnpj, CancellationToken ct = default);
 
+    Task<FornecedorProtheus?> BuscarFornecedorPorCodigoAsync(string codigo, CancellationToken ct = default);
+
     /// <summary>Busca produto no cadastro SB1 pelo código do produto no fornecedor (amarração SA5) ou descrição.</summary>
     Task<ProdutoProtheus?> BuscarProdutoAsync(string codigoFornecedor, string codigoProdutoFornecedor, string descricao, CancellationToken ct = default);
+
+    /// <summary>Valida se o produto existe no cadastro SB1 pelo código Protheus.</summary>
+    Task<ProdutoProtheus?> BuscarProdutoPorCodigoAsync(string codigoProduto, CancellationToken ct = default);
 
     /// <summary>Verifica se já existe pedido de compra (SC7) em aberto para o fornecedor cobrindo a NF.</summary>
     Task<string?> BuscarPedidoExistenteAsync(string codigoFornecedor, string numeroNota, CancellationToken ct = default);
 
-    /// <summary>Próximo número de pedido/ordem de compra.</summary>
-    Task<string> ObterProximoNumeroPedidoAsync(CancellationToken ct = default);
+    /// <summary>Cria o pedido de compra (SC7) no Protheus a partir do rascunho submetido. Retorna o número do pedido.</summary>
+    Task<string> CriarPedidoCompraAsync(OrdemCompra ordem, CancellationToken ct = default);
 }
 
 public class ProdutoProtheus

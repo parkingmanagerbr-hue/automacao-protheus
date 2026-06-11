@@ -11,7 +11,7 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 
 builder.Services.AddSingleton<InMemoryStore>();
 builder.Services.AddScoped<ProcessarNotaService>();
-builder.Services.AddScoped<GerarOrdemService>();
+builder.Services.AddScoped<SubmeterOrdemService>();
 
 // Modo mock (padrão) permite demonstrar o fluxo completo sem os ambientes reais.
 var useMocks = builder.Configuration.GetValue("UseMocks", true);
@@ -35,15 +35,15 @@ app.UseStaticFiles();
 
 var api = app.MapGroup("/api");
 
-// Upload da NF (XML da NF-e ou PDF do DANFE) → parse + enriquecimento Protheus
+// Upload da NF (XML da NF-e ou PDF do DANFE) → validações Protheus + rascunho da ordem
 api.MapPost("/notas/upload", async (IFormFile arquivo, ProcessarNotaService service, CancellationToken ct) =>
 {
     if (arquivo.Length == 0) return Results.BadRequest(new { erro = "Arquivo vazio." });
     try
     {
         await using var stream = arquivo.OpenReadStream();
-        var nota = await service.ProcessarAsync(stream, arquivo.FileName, ct);
-        return Results.Ok(nota);
+        var (nota, rascunho) = await service.ProcessarAsync(stream, arquivo.FileName, ct);
+        return Results.Ok(new { nota, rascunho });
     }
     catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or System.Xml.XmlException)
     {
@@ -54,34 +54,25 @@ api.MapPost("/notas/upload", async (IFormFile arquivo, ProcessarNotaService serv
 api.MapGet("/notas", (InMemoryStore store) =>
     store.Notas.Values.OrderByDescending(n => n.RecebidaEm));
 
-api.MapGet("/notas/{id:guid}", (Guid id, InMemoryStore store) =>
-    store.Notas.TryGetValue(id, out var nota) ? Results.Ok(nota) : Results.NotFound());
-
-// Conferência: vincular manualmente um item da NF a um produto do Protheus
-api.MapPost("/notas/{id:guid}/itens/{seq:int}/vincular", (Guid id, int seq, VincularItemRequest req, InMemoryStore store) =>
-{
-    if (!store.Notas.TryGetValue(id, out var nota)) return Results.NotFound();
-    var item = nota.Itens.FirstOrDefault(i => i.Sequencia == seq);
-    if (item is null) return Results.NotFound(new { erro = $"Item {seq} não encontrado." });
-    item.CodigoProdutoProtheus = req.CodigoProduto;
-    item.DescricaoProtheus = req.Descricao;
-    return Results.Ok(nota);
-});
-
-// Geração da ordem de compra e envio ao Paradigma (EAI2 / Connect Tool)
-api.MapPost("/notas/{id:guid}/gerar-ordem", async (Guid id, GerarOrdemService service, CancellationToken ct) =>
-{
-    try
-    {
-        var ordem = await service.GerarAsync(id, ct);
-        return Results.Ok(ordem);
-    }
-    catch (KeyNotFoundException) { return Results.NotFound(); }
-    catch (InvalidOperationException ex) { return Results.BadRequest(new { erro = ex.Message }); }
-});
-
+// Rascunhos de ordem de compra (conferência)
 api.MapGet("/ordens", (InMemoryStore store) =>
     store.Ordens.Values.OrderByDescending(o => o.CriadaEm));
+
+// Completar pendências do rascunho (fornecedor, cond. pgto, centro de custo, observações)
+api.MapPut("/ordens/{id:guid}", (Guid id, AtualizarRascunhoRequest req, SubmeterOrdemService service, CancellationToken ct) =>
+    Executar(() => service.AtualizarAsync(id, req, ct)));
+
+// Vincular item ao produto do cadastro Protheus (valida existência no SB1)
+api.MapPost("/ordens/{id:guid}/itens/{seq:int}/vincular", (Guid id, int seq, VincularItemRequest req, SubmeterOrdemService service, CancellationToken ct) =>
+    Executar(() => service.VincularItemAsync(id, seq, req.CodigoProduto, ct)));
+
+// Incluir item manualmente (caso PDF, onde itens não são extraídos)
+api.MapPost("/ordens/{id:guid}/itens", (Guid id, AdicionarItemRequest req, SubmeterOrdemService service, CancellationToken ct) =>
+    Executar(() => service.AdicionarItemAsync(id, req, ct)));
+
+// Submeter: abre o pedido de compra (SC7) no Protheus
+api.MapPost("/ordens/{id:guid}/submeter", (Guid id, SubmeterOrdemService service, CancellationToken ct) =>
+    Executar(() => service.SubmeterAsync(id, ct)));
 
 api.MapGet("/ordens/{id:guid}/eai", (Guid id, InMemoryStore store) =>
     store.Ordens.TryGetValue(id, out var ordem) && ordem.MensagemEai is not null
@@ -94,20 +85,27 @@ api.MapGet("/dashboard", (InMemoryStore store) =>
     var notas = store.Notas.Values.ToList();
     var ordens = store.Ordens.Values.ToList();
     const int minutosPorRegularizacaoManual = 25; // estimativa para cálculo de ROI
-    var enviadas = ordens.Count(o => o.Status is StatusOrdem.EnviadaParadigma or StatusOrdem.ConfirmadaParadigma);
+    var criadas = ordens.Count(o => o.Status == StatusOrdem.CriadaProtheus);
     return new
     {
         notasRecebidas = notas.Count,
-        notasSemOc = notas.Count(n => !n.PossuiOrdemCompra),
-        emConferencia = notas.Count(n => n.Status == StatusNota.EmConferencia),
-        ordensGeradas = enviadas,
+        rascunhosPendentes = ordens.Count(o => o.Status == StatusOrdem.Rascunho),
+        comPendencias = ordens.Count(o => o.Status == StatusOrdem.Rascunho && o.Pendencias.Count > 0),
+        pedidosCriados = criadas,
         errosEnvio = ordens.Count(o => o.Status == StatusOrdem.ErroEnvio),
-        valorTotalRegularizado = ordens.Where(o => o.Status != StatusOrdem.ErroEnvio).Sum(o => o.ValorTotal),
-        minutosEconomizados = enviadas * minutosPorRegularizacaoManual,
+        valorTotalRegularizado = ordens.Where(o => o.Status == StatusOrdem.CriadaProtheus).Sum(o => o.ValorTotal),
+        minutosEconomizados = criadas * minutosPorRegularizacaoManual,
         modoMock = useMocks
     };
 });
 
 app.Run();
 
-public record VincularItemRequest(string CodigoProduto, string? Descricao);
+static async Task<IResult> Executar(Func<Task<OrdemCompra>> acao)
+{
+    try { return Results.Ok(await acao()); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { erro = ex.Message }); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { erro = ex.Message }); }
+}
+
+public record VincularItemRequest(string CodigoProduto);

@@ -1,24 +1,18 @@
-# Integração Protheus × Paradigma SRM360 — Protótipo
+# Regularização de Notas sem Ordem de Compra — Protótipo
 
-Protótipo do MVP de regularização de **notas fiscais sem ordem de compra**: recebe a NF
-(XML da NF-e ou PDF do DANFE), enriquece com os cadastros do **TOTVS Protheus** via API REST
-(OAuth2/JWT), apresenta tela de conferência e gera a **ordem de compra** enviada ao
-**Paradigma SRM360** via mensagem EAI2 (Connect Tool).
+Protótipo do MVP de **regularização de nota**: a NF chega, mas não dá para dar entrada
+porque não existe ordem de compra — e a área de compras precisa abrir OC manualmente,
+nota por nota. Este sistema automatiza esse fluxo:
 
-Baseado na análise técnica de viabilidade (Maio/2026) — arquitetura de middleware .NET
-recomendada na seção 6 do documento.
-
-## Fluxo
-
-```
-Upload NF (XML/PDF)
-   └─> Parse (NF-e 4.00 / extração DANFE)
-        └─> Protheus REST API: fornecedor (SA2), amarração produto (SA5/SB1), pedido existente (SC7)
-             └─> Tela de conferência (alertas, vínculo manual de itens)
-                  └─> Geração da ordem + mensagem EAI2 (TOTVSMessage/PurchaseOrder)
-                       └─> Envio ao Paradigma (Connect Tool) → protocolo
-                            └─> Dashboard (NFs sem OC, ordens geradas, ROI)
-```
+1. **Upload em lote** das NFs (XML da NF-e ou PDF do DANFE)
+2. O sistema **gera automaticamente um rascunho de ordem de compra** por nota
+3. Valida contra o **Protheus via API REST** (OAuth2/JWT):
+   - fornecedor existe no cadastro (SA2)?
+   - produto existe no cadastro (SB1 / amarração SA5)?
+4. O que ficou pendente aparece como **checklist no rascunho** — o comprador completa
+   à mão (código do fornecedor, vínculo de produto, condição de pagamento, centro de custo)
+5. **Submeter** → o pedido de compra (SC7) é **aberto no Protheus** via API
+   (e a integração padrão EAI2/Mensagem Única propaga ao Paradigma SRM360)
 
 ## Como executar
 
@@ -31,52 +25,55 @@ Abra `http://localhost:5180`. Arquivos de exemplo em [`samples/`](samples/):
 
 | Arquivo | Cenário |
 |---|---|
-| `NFe_12345_AcoForte.xml` | NF sem OC, fornecedor recorrente, itens com amarração automática |
-| `NFe_777_FornecedorNovo.xml` | Fornecedor não cadastrado no Protheus (bloqueia geração) |
-| `DANFE_8412_EletroSul.pdf` | NF em PDF — extrai chave de acesso, CNPJ, número e valor |
+| `NFe_12345_AcoForte.xml` | Fornecedor recorrente, itens com amarração automática — só falta centro de custo |
+| `NFe_777_FornecedorNovo.xml` | Fornecedor não cadastrado + item sem amarração — comprador completa tudo |
+| `DANFE_8412_EletroSul.pdf` | NF em PDF — extrai chave de acesso/CNPJ/valor; itens incluídos manualmente |
 
 ## Modo demonstração vs. produção
 
-Por padrão `UseMocks: true` ([appsettings.json](src/Api/appsettings.json)): os clientes do
-Protheus e do Paradigma são simulados em memória, permitindo demonstrar o fluxo completo
-sem os ambientes reais.
+Por padrão `UseMocks: true` ([appsettings.json](src/Api/appsettings.json)): Protheus e
+Paradigma são simulados em memória (3 fornecedores, 5 produtos), permitindo demonstrar o
+fluxo completo sem os ambientes reais.
 
-Com `UseMocks: false` são usados:
+Com `UseMocks: false`:
 
 - **`ProtheusApiClient`** — OAuth2 password grant em `POST /api/oauth2/v1/token`,
   Bearer Token com renovação automática (requer Protheus 12.1.17+, servidor REST
-  habilitado no `appserver.ini`). Os endpoints de consulta (`rest/fornecedores`,
-  `rest/produtos/amarracao`, `rest/pedidos`) são exemplos de contrato a expor via ADVPL/TL++.
-- **`ParadigmaConnectClient`** — POST SOAP da mensagem EAI2 ao endpoint do Connect Tool.
-  O contrato definitivo (endpoint, autenticação, schema) depende da documentação técnica
-  fornecida pela Paradigma mediante contrato ativo.
+  habilitado no `appserver.ini`). Os endpoints de consulta/criação (`rest/fornecedores`,
+  `rest/produtos`, `rest/pedidos`) são exemplos de contrato a expor via ADVPL/TL++.
+- **`ParadigmaConnectClient`** — POST SOAP da mensagem EAI2 ao Connect Tool. O contrato
+  definitivo depende da documentação fornecida pela Paradigma mediante contrato ativo.
+  Obs.: se a integração padrão Protheus×Paradigma (TOTVS Marketplace) estiver ativa,
+  a propagação do pedido é automática e este cliente se torna desnecessário.
 
 ## Estrutura
 
 ```
 src/Api/
-├── Domain/              NotaFiscal, OrdemCompra, FornecedorProtheus
-├── Application/         ProcessarNotaService, GerarOrdemService (use cases)
+├── Domain/              NotaFiscal, OrdemCompra (rascunho com Pendencias/PodeSubmeter)
+├── Application/         ProcessarNotaService (upload → validações → rascunho)
+│                        SubmeterOrdemService (conferência → criar pedido no Protheus)
 ├── Infrastructure/
 │   ├── Parsing/         NfeXmlParser (NF-e 4.00), DanfePdfParser (PdfPig + regex)
 │   ├── Protheus/        IProtheusClient, ProtheusApiClient (real), ProtheusMockClient
-│   ├── Paradigma/       IParadigmaClient, ParadigmaConnectClient (real), ParadigmaMockClient,
-│   │                    Eai2MessageBuilder (TOTVSMessage/PurchaseOrder)
+│   ├── Paradigma/       IParadigmaClient, clients + Eai2MessageBuilder (TOTVSMessage)
 │   └── InMemoryStore    (produção: SQL Server + idempotência + log de mensagens)
-└── wwwroot/index.html   UI: upload, conferência, ordens, dashboard
+└── wwwroot/index.html   UI: upload em lote, conferência com pendências, dashboard
 ```
 
 ## API
 
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/api/notas/upload` | Upload da NF (multipart, `.xml` ou `.pdf`) |
-| GET | `/api/notas` | Lista de notas |
-| POST | `/api/notas/{id}/itens/{seq}/vincular` | Vínculo manual item → produto Protheus |
-| POST | `/api/notas/{id}/gerar-ordem` | Gera ordem e envia ao Paradigma |
-| GET | `/api/ordens` | Ordens geradas |
-| GET | `/api/ordens/{id}/eai` | XML EAI2 da ordem |
-| GET | `/api/dashboard` | Indicadores (NFs sem OC, ordens, ROI) |
+| POST | `/api/notas/upload` | Upload da NF (multipart, `.xml` ou `.pdf`) → nota + rascunho |
+| GET | `/api/notas` | Notas recebidas |
+| GET | `/api/ordens` | Rascunhos e pedidos |
+| PUT | `/api/ordens/{id}` | Completar dados do rascunho (fornecedor, cond. pgto, centro de custo) |
+| POST | `/api/ordens/{id}/itens/{seq}/vincular` | Vincular item a produto SB1 (valida existência) |
+| POST | `/api/ordens/{id}/itens` | Incluir item manualmente (caso PDF) |
+| POST | `/api/ordens/{id}/submeter` | Abre o pedido de compra (SC7) no Protheus |
+| GET | `/api/ordens/{id}/eai` | XML EAI2 da propagação ao Paradigma |
+| GET | `/api/dashboard` | Indicadores (rascunhos, pendências, pedidos criados, ROI) |
 
 ## Limitações do protótipo (próximos passos)
 
@@ -84,4 +81,4 @@ src/Api/
 - Persistência em memória → SQL Server com idempotência e rastreabilidade.
 - Sem autenticação na API do middleware → adicionar OAuth2/JWT + HTTPS.
 - Retry/circuit breaker (Polly) e observabilidade (Serilog/Grafana) previstos na análise técnica.
-- Contrato real do Connect Tool pendente de documentação da Paradigma.
+- Endpoints REST do Protheus para criação de SC7 precisam ser expostos via ADVPL/TL++ no ambiente do cliente.
