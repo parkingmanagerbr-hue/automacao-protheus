@@ -70,9 +70,20 @@ api.MapPost("/ordens/{id:guid}/itens/{seq:int}/vincular", (Guid id, int seq, Vin
 api.MapPost("/ordens/{id:guid}/itens", (Guid id, AdicionarItemRequest req, SubmeterOrdemService service, CancellationToken ct) =>
     Executar(() => service.AdicionarItemAsync(id, req, ct)));
 
+// Remover item do rascunho
+api.MapDelete("/ordens/{id:guid}/itens/{seq:int}", (Guid id, int seq, SubmeterOrdemService service) =>
+    Executar(() => Task.FromResult(service.RemoverItem(id, seq))));
+
 // Submeter: abre o pedido de compra (SC7) no Protheus
 api.MapPost("/ordens/{id:guid}/submeter", (Guid id, SubmeterOrdemService service, CancellationToken ct) =>
     Executar(() => service.SubmeterAsync(id, ct)));
+
+// Validação do arquivo de saída contra a API do Protheus (campo a campo, antes de gravar)
+api.MapGet("/ordens/{id:guid}/validacao", async (Guid id, SubmeterOrdemService service, CancellationToken ct) =>
+{
+    try { return Results.Ok(await service.ValidarAsync(id, ct)); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { erro = ex.Message }); }
+});
 
 // Arquivo gerado para o Protheus (payload MATA120/ExecAuto) — download
 api.MapGet("/ordens/{id:guid}/protheus", (Guid id, InMemoryStore store) =>
@@ -107,6 +118,20 @@ api.MapGet("/dashboard", (InMemoryStore store) =>
         modoMock = useMocks
     };
 });
+
+// Diagnóstico (apenas dev): texto bruto que o extrator enxerga no PDF
+if (app.Environment.IsDevelopment())
+{
+    api.MapPost("/debug/pdf-texto", (IFormFile arquivo) =>
+    {
+        using var ms = new MemoryStream();
+        arquivo.OpenReadStream().CopyTo(ms);
+        using var doc = UglyToad.PdfPig.PdfDocument.Open(ms.ToArray());
+        var texto = string.Join("\n", doc.GetPages()
+            .Select(p => UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor.ContentOrderTextExtractor.GetText(p)));
+        return Results.Text(texto);
+    }).DisableAntiforgery();
+}
 
 app.Run();
 

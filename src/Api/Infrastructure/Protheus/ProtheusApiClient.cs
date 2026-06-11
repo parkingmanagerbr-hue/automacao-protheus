@@ -102,6 +102,18 @@ public class ProtheusApiClient(HttpClient http, IConfiguration config, ILogger<P
         Unidade = p.TryGetProperty("um", out var u) ? u.GetString() ?? "UN" : "UN"
     };
 
+    public async Task<bool> CondicaoPagamentoExisteAsync(string codigo, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"rest/condicoes-pagamento/{Uri.EscapeDataString(codigo)}", ct);
+        return doc is not null;
+    }
+
+    public async Task<bool> CentroCustoExisteAsync(string codigo, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"rest/centros-custo/{Uri.EscapeDataString(codigo)}", ct);
+        return doc is not null;
+    }
+
     public async Task<string?> BuscarPedidoExistenteAsync(string codigoFornecedor, string numeroNota, CancellationToken ct = default)
     {
         using var doc = await GetAsync($"rest/pedidos?fornecedor={codigoFornecedor}&nota={numeroNota}", ct);

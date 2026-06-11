@@ -23,6 +23,9 @@ public class NotaFiscal
     public string? Serie { get; set; }
     public DateTime? DataEmissao { get; set; }
     public string? CnpjEmitente { get; set; }
+
+    /// <summary>CNPJs encontrados no PDF (NFS-e mistura prestador e tomador) — resolvidos contra o SA2.</summary>
+    public List<string> CnpjCandidatos { get; set; } = [];
     public string? NomeEmitente { get; set; }
     public string? CnpjDestinatario { get; set; }
     public decimal ValorTotal { get; set; }

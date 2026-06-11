@@ -28,15 +28,29 @@ public class ProcessarNotaService(IProtheusClient protheus, InMemoryStore store,
         nota.Status = StatusNota.EmConferencia;
 
         // Validação 1: fornecedor existe no cadastro (SA2)?
-        if (!string.IsNullOrEmpty(nota.CnpjEmitente))
+        // Em PDFs de NFS-e o texto traz prestador E tomador — todos os CNPJs candidatos são
+        // confrontados com o SA2; o que estiver cadastrado como fornecedor é o escolhido.
+        var candidatos = nota.CnpjCandidatos.Count > 0
+            ? nota.CnpjCandidatos
+            : (string.IsNullOrEmpty(nota.CnpjEmitente) ? [] : new List<string> { nota.CnpjEmitente });
+
+        foreach (var cnpj in candidatos)
         {
-            nota.Fornecedor = await protheus.BuscarFornecedorPorCnpjAsync(nota.CnpjEmitente, ct);
-            if (nota.Fornecedor is null)
-                nota.Alertas.Add($"Fornecedor CNPJ {nota.CnpjEmitente} não encontrado no Protheus (SA2).");
+            var f = await protheus.BuscarFornecedorPorCnpjAsync(cnpj, ct);
+            if (f is not null)
+            {
+                nota.Fornecedor = f;
+                nota.CnpjEmitente = cnpj;
+                break;
+            }
         }
-        else
+
+        if (nota.Fornecedor is null)
         {
-            nota.Alertas.Add("CNPJ do emitente não identificado no arquivo.");
+            if (candidatos.Count == 0)
+                nota.Alertas.Add("CNPJ do emitente não identificado no arquivo.");
+            else
+                nota.Alertas.Add($"Nenhum dos CNPJs do documento ({string.Join(", ", candidatos)}) está no cadastro de fornecedores (SA2).");
         }
 
         // Validação 2: a NF já tem ordem de compra? (se tiver, não precisa regularizar)

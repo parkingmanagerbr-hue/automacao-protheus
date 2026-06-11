@@ -198,7 +198,7 @@ function renderDetalhe(o) {
 
     ${o.itens.length ? `
     <table style="margin-top:14px">
-      <tr><th>Item (C7_ITEM)</th><th>Cód. NF</th><th>Descrição</th><th>Produto (C7_PRODUTO)</th><th>UM</th><th>Qtde (C7_QUANT)</th><th>Preço (C7_PRECO)</th><th>Total (C7_TOTAL)</th></tr>
+      <tr><th>Item (C7_ITEM)</th><th>Cód. NF</th><th>Descrição</th><th>Produto (C7_PRODUTO)</th><th>UM</th><th>Qtde (C7_QUANT)</th><th>Preço (C7_PRECO)</th><th>Total (C7_TOTAL)</th><th></th></tr>
       ${o.itens.map(i => `
         <tr>
           <td>${String(i.sequencia).padStart(4, '0')}</td><td>${esc(i.codigoProdutoFornecedor)}</td><td>${esc(i.descricao)}</td>
@@ -207,6 +207,7 @@ function renderDetalhe(o) {
               : `<input placeholder="cód. SB1" style="width:90px" id="v-${o.id}-${i.sequencia}">
                  <button class="ghost" onclick="vincular('${o.id}', ${i.sequencia})">Vincular</button>`}</td>
           <td>${esc(i.unidade)}</td><td>${fmtQ(i.quantidade)}</td><td>${fmt(i.valorUnitario)}</td><td>${fmt(i.valorTotal)}</td>
+          <td><button class="ghost" title="Remover item" onclick="removerItem('${o.id}', ${i.sequencia})">✕</button></td>
         </tr>`).join('')}
     </table>` : '<div class="muted" style="margin-top:12px">Sem itens (NF em PDF) — inclua os itens abaixo.</div>'}
 
@@ -221,7 +222,10 @@ function renderDetalhe(o) {
       ? `<ul class="pend">${o.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`
       : '<div class="okmsg">✓ Todas as informações exigidas pelo Protheus estão preenchidas e validadas.</div>'}
 
-    <div style="margin-top:16px;display:flex;gap:12px;align-items:center">
+    <div id="val-${o.id}"></div>
+
+    <div style="margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <button class="ghost" onclick="validar('${o.id}')">Validar com a API do Protheus</button>
       <button class="submit" ${pronto || o.status === 'ErroEnvio' ? '' : 'disabled'} onclick="submeter('${o.id}')">
         Submeter → gravar pedido no Protheus
       </button>
@@ -292,6 +296,44 @@ async function addItem(id) {
   try { await post(`/api/ordens/${id}/itens`, { codigoProduto: cod, quantidade: qtd, valorUnitario: vlr }); toast('Item incluído.'); }
   catch (e) { toast(e.message); }
   carregarTudo();
+}
+
+async function removerItem(id, seq) {
+  try {
+    const r = await fetch(`/api/ordens/${id}/itens/${seq}`, { method: 'DELETE' });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.erro ?? 'Falha ao remover item.');
+    toast(`Item ${seq} removido.`);
+  } catch (e) { toast(e.message); }
+  carregarTudo();
+}
+
+async function validar(id) {
+  const el = document.getElementById(`val-${id}`);
+  el.innerHTML = '<div class="muted" style="margin-top:12px">Validando contra a API do Protheus…</div>';
+  try {
+    const r = await fetch(`/api/ordens/${id}/validacao`);
+    const rel = await r.json();
+    if (!r.ok) throw new Error(rel.erro ?? 'Falha na validação.');
+    el.innerHTML = `
+      <div style="margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:12px">
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">
+          <strong style="font-size:13px">Validação do arquivo × API do Protheus</strong>
+          <span class="badge ${rel.aprovado ? 'b-ok' : 'b-err'}">${rel.aprovado ? 'APROVADO — pode gravar' : rel.falhas + ' divergência(s)'}</span>
+        </div>
+        <table>
+          <tr><th>Campo</th><th>Valor no arquivo</th><th>Retorno do Protheus</th><th></th><th>Mensagem</th></tr>
+          ${rel.campos.map(c => `
+            <tr>
+              <td>${esc(c.campo)}</td>
+              <td>${esc(c.valorEnviado) || '—'}</td>
+              <td>${esc(c.valorProtheus) || '—'}</td>
+              <td>${c.ok ? '<span class="badge b-ok">✓</span>' : '<span class="badge b-err">✗</span>'}</td>
+              <td class="muted">${esc(c.mensagem)}</td>
+            </tr>`).join('')}
+        </table>
+      </div>`;
+  } catch (e) { el.innerHTML = ''; toast(e.message); }
 }
 
 async function submeter(id) {
