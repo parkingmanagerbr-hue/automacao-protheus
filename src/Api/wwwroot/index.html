@@ -26,6 +26,8 @@
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 2px solid var(--border); }
   td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr.clicavel { cursor: pointer; }
+  tr.clicavel:hover { background: #f0f5fc; }
   .badge { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; }
   .b-warn { background: #fdf3e0; color: var(--warn); }
   .b-ok { background: #e3f4ea; color: var(--ok); }
@@ -34,28 +36,30 @@
   button { background: var(--primary); color: #fff; border: 0; border-radius: 7px; padding: 8px 16px; font-size: 13px; cursor: pointer; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   button.ghost { background: transparent; color: var(--primary); border: 1px solid var(--primary); padding: 5px 10px; }
-  button.submit { background: var(--ok); font-weight: 600; }
-  input, select { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+  button.submit { background: var(--ok); font-weight: 600; padding: 10px 22px; }
+  button.voltar { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  input { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
   input:focus { outline: 2px solid #bcd6f5; }
-  .pend { margin: 10px 0 0; padding: 0; list-style: none; }
+  input:disabled { background: #f0f2f5; color: var(--muted); }
+  .pend { margin: 12px 0 0; padding: 0; list-style: none; }
   .pend li { font-size: 12.5px; color: var(--warn); padding: 3px 0 3px 22px; position: relative; }
   .pend li::before { content: "✗"; position: absolute; left: 4px; font-weight: 700; color: var(--err); }
-  .campos { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; align-items: end; }
+  .okmsg { font-size: 12.5px; color: var(--ok); margin-top: 12px; }
+  .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 14px; }
   .campos label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
+  .campos label b { color: var(--err); }
   .muted { color: var(--muted); font-size: 12px; }
-  .rascunho { border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 14px; }
-  .rascunho.pronto { border-left: 4px solid var(--ok); }
-  .rascunho.pendente { border-left: 4px solid var(--warn); }
   #toast { position: fixed; bottom: 24px; right: 24px; background: #1c2733; color: #fff; padding: 12px 18px; border-radius: 8px; font-size: 13px; opacity: 0; transition: .3s; pointer-events: none; max-width: 460px; z-index: 10; }
   #toast.show { opacity: 1; }
   .mock-tag { background: #fdf3e0; color: var(--warn); font-size: 11px; padding: 3px 10px; border-radius: 20px; margin-left: auto; align-self: center; }
   .addItem { display: flex; gap: 8px; margin-top: 10px; align-items: end; flex-wrap: wrap; }
+  .detTopo { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Regularização de Notas sem Ordem de Compra</h1>
-  <span>Upload da NF → rascunho → conferência → pedido de compra no Protheus</span>
+  <span>Upload das NFs → rascunhos → conferência → grava no Protheus (MATA120)</span>
   <span class="mock-tag" id="mockTag" hidden>MODO DEMONSTRAÇÃO (mocks)</span>
 </header>
 <main>
@@ -69,13 +73,14 @@
     </div>
   </section>
 
-  <section>
-    <h2>2 · Conferência dos rascunhos de ordem de compra</h2>
-    <div id="rascunhos" class="muted">Nenhum rascunho gerado ainda.</div>
+  <section id="secRascunhos">
+    <h2>2 · Rascunhos de ordem de compra <span class="muted">(clique para abrir a conferência)</span></h2>
+    <div id="lista" class="muted">Nenhum rascunho gerado ainda.</div>
+    <div id="detalhe" hidden></div>
   </section>
 
   <section>
-    <h2>3 · Pedidos de compra criados no Protheus</h2>
+    <h2>3 · Pedidos de compra gravados no Protheus</h2>
     <div id="criadas" class="muted">Nenhum pedido criado ainda.</div>
   </section>
 </main>
@@ -85,7 +90,10 @@
 const fmt = v => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtQ = v => (v ?? 0).toLocaleString('pt-BR');
 const esc = s => (s ?? '').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ordens = [];           // cache da última carga
+let aberta = null;         // id do rascunho aberto no detalhe
 let toastTimer;
+
 function toast(msg, ms = 4500) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
@@ -94,13 +102,22 @@ function toast(msg, ms = 4500) {
 }
 
 async function carregarTudo() {
-  const [dash, ordens] = await Promise.all([
+  const [dash, ords] = await Promise.all([
     fetch('/api/dashboard').then(r => r.json()),
     fetch('/api/ordens').then(r => r.json()),
   ]);
+  ordens = ords;
   renderDash(dash);
-  renderRascunhos(ordens.filter(o => o.status !== 'CriadaProtheus'));
-  renderCriadas(ordens.filter(o => o.status === 'CriadaProtheus'));
+  renderLista();
+  renderCriadas();
+  if (aberta) {
+    const o = ordens.find(x => x.id === aberta);
+    if (o && o.status !== 'CriadaProtheus') renderDetalhe(o);
+    else fecharDetalhe();
+  } else {
+    document.getElementById('detalhe').hidden = true;
+    document.getElementById('lista').hidden = false;
+  }
 }
 
 function renderDash(d) {
@@ -109,111 +126,146 @@ function renderDash(d) {
     card(d.notasRecebidas, 'NFs recebidas') +
     card(d.rascunhosPendentes, 'Rascunhos em conferência') +
     card(d.comPendencias, 'Com pendências') +
-    card(d.pedidosCriados, 'Pedidos criados no Protheus') +
+    card(d.pedidosCriados, 'Pedidos no Protheus') +
     card(fmt(d.valorTotalRegularizado), 'Valor regularizado') +
     card(d.minutosEconomizados + ' min', 'Tempo economizado');
 }
 const card = (n, l) => `<div class="card"><div class="num">${n}</div><div class="lbl">${l}</div></div>`;
 
-function renderRascunhos(ordens) {
-  const el = document.getElementById('rascunhos');
-  if (!ordens.length) { el.innerHTML = '<span class="muted">Nenhum rascunho gerado ainda.</span>'; return; }
-  el.innerHTML = ordens.map(o => {
-    const pronto = o.podeSubmeter;
-    return `
-    <div class="rascunho ${pronto ? 'pronto' : 'pendente'}">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <strong>NF ${esc(o.numeroNota) || '—'}</strong>
-        <span class="badge ${pronto ? 'b-ok' : 'b-warn'}">${pronto ? 'Pronto para submeter' : o.pendencias.length + ' pendência(s)'}</span>
-        ${o.status === 'ErroEnvio' ? '<span class="badge b-err">Erro no envio — tente novamente</span>' : ''}
-        <span class="muted">${esc(o.razaoSocialFornecedor) || 'fornecedor não identificado'} ${o.cnpjFornecedor ? '· CNPJ ' + esc(o.cnpjFornecedor) : ''}</span>
-        <span style="margin-left:auto;font-weight:600">${fmt(o.valorTotal)}</span>
-      </div>
-
-      <div class="campos">
-        <label>Fornecedor (cód. SA2)
-          <input id="forn-${o.id}" value="${esc(o.codigoFornecedor)}" placeholder="ex.: 000123" style="width:110px" ${o.codigoFornecedor ? 'disabled' : ''}>
-        </label>
-        <label>Condição de pagamento
-          <input id="cond-${o.id}" value="${esc(o.condicaoPagamento)}" placeholder="ex.: 028" style="width:110px">
-        </label>
-        <label>Centro de custo
-          <input id="cc-${o.id}" value="${esc(o.centroCusto)}" placeholder="ex.: CC-1010" style="width:120px">
-        </label>
-        <label>Observações
-          <input id="obs-${o.id}" value="${esc(o.observacoes)}" placeholder="opcional" style="width:220px">
-        </label>
-        <button class="ghost" onclick="salvar('${o.id}')">Salvar dados</button>
-      </div>
-
-      ${o.itens.length ? `
-      <table style="margin-top:12px">
-        <tr><th>#</th><th>Cód. NF</th><th>Descrição</th><th>Produto Protheus (SB1)</th><th>UM</th><th>Qtde</th><th>Vlr. unit.</th><th>Total</th></tr>
-        ${o.itens.map(i => `
-          <tr>
-            <td>${i.sequencia}</td><td>${esc(i.codigoProdutoFornecedor)}</td><td>${esc(i.descricao)}</td>
-            <td>${i.vinculado
-                ? `<span class="badge b-ok">${esc(i.codigoProduto)}</span> ${esc(i.descricaoProtheus)}`
-                : `<input placeholder="cód. SB1" style="width:90px" id="v-${o.id}-${i.sequencia}">
-                   <button class="ghost" onclick="vincular('${o.id}', ${i.sequencia})">Vincular</button>`}</td>
-            <td>${esc(i.unidade)}</td><td>${fmtQ(i.quantidade)}</td><td>${fmt(i.valorUnitario)}</td><td>${fmt(i.valorTotal)}</td>
-          </tr>`).join('')}
-      </table>` : '<div class="muted" style="margin-top:10px">Sem itens (NF em PDF) — inclua os itens abaixo.</div>'}
-
-      <div class="addItem">
-        <label class="muted">Produto (SB1)<br><input id="ai-cod-${o.id}" placeholder="ex.: SV0100" style="width:110px"></label>
-        <label class="muted">Qtde<br><input id="ai-qtd-${o.id}" type="number" step="any" style="width:80px"></label>
-        <label class="muted">Vlr. unitário<br><input id="ai-vlr-${o.id}" type="number" step="any" style="width:100px"></label>
-        <button class="ghost" onclick="addItem('${o.id}')">+ Incluir item</button>
-      </div>
-
-      ${o.pendencias.length ? `<ul class="pend">${o.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
-
-      <div style="margin-top:14px">
-        <button class="submit" ${pronto || o.status === 'ErroEnvio' ? '' : 'disabled'} onclick="submeter('${o.id}')">
-          Submeter → abrir pedido de compra no Protheus
-        </button>
-      </div>
-    </div>`;
-  }).join('');
+// ---------- LISTA (tabelinha de rascunhos) ----------
+function renderLista() {
+  const el = document.getElementById('lista');
+  const rascunhos = ordens.filter(o => o.status !== 'CriadaProtheus');
+  if (!rascunhos.length) { el.innerHTML = '<span class="muted">Nenhum rascunho gerado ainda.</span>'; return; }
+  el.innerHTML = `<table>
+    <tr><th>NF</th><th>Fornecedor</th><th>Itens</th><th>Valor</th><th>Situação</th><th></th></tr>
+    ${rascunhos.map(o => `
+      <tr class="clicavel" onclick="abrirDetalhe('${o.id}')">
+        <td><strong>${esc(o.numeroNota) || '—'}</strong></td>
+        <td>${esc(o.razaoSocialFornecedor) || '<span class="badge b-err">não identificado</span>'}</td>
+        <td>${o.itens.length}</td>
+        <td>${fmt(o.valorTotal)}</td>
+        <td>${o.status === 'ErroEnvio'
+              ? '<span class="badge b-err">Erro no envio</span>'
+              : o.podeSubmeter
+                ? '<span class="badge b-ok">Pronto para submeter</span>'
+                : `<span class="badge b-warn">${o.pendencias.length} pendência(s)</span>`}</td>
+        <td><button class="ghost">Abrir conferência →</button></td>
+      </tr>`).join('')}
+  </table>`;
 }
 
-function renderCriadas(ordens) {
+function abrirDetalhe(id) {
+  aberta = id;
+  const o = ordens.find(x => x.id === id);
+  if (o) renderDetalhe(o);
+}
+function fecharDetalhe() {
+  aberta = null;
+  document.getElementById('detalhe').hidden = true;
+  document.getElementById('lista').hidden = false;
+  renderLista();
+}
+
+// ---------- DETALHE (tela de conferência espelhando o pedido do Protheus) ----------
+function renderDetalhe(o) {
+  document.getElementById('lista').hidden = true;
+  const el = document.getElementById('detalhe');
+  el.hidden = false;
+  const pronto = o.podeSubmeter;
+  const dtEntrega = o.dataEntrega ? o.dataEntrega.substring(0, 10) : '';
+  el.innerHTML = `
+    <div class="detTopo">
+      <button class="voltar" onclick="fecharDetalhe()">← Voltar à lista</button>
+      <strong style="font-size:15px">Conferência — NF ${esc(o.numeroNota) || '—'}</strong>
+      <span class="badge ${pronto ? 'b-ok' : 'b-warn'}">${pronto ? 'Pronto para submeter' : o.pendencias.length + ' pendência(s)'}</span>
+      ${o.status === 'ErroEnvio' ? '<span class="badge b-err">Erro no envio — tente novamente</span>' : ''}
+      <span style="margin-left:auto;font-weight:700;font-size:15px">${fmt(o.valorTotal)}</span>
+    </div>
+    <div class="muted">${esc(o.razaoSocialFornecedor) || 'Fornecedor não identificado'} ${o.cnpjFornecedor ? '· CNPJ ' + esc(o.cnpjFornecedor) : ''}</div>
+
+    <div class="campos">
+      <label><span>Filial (C7_FILIAL) <b>*</b></span><input id="fil-${o.id}" value="${esc(o.filial)}"></label>
+      <label><span>Fornecedor (C7_FORNECE) <b>*</b></span><input id="forn-${o.id}" value="${esc(o.codigoFornecedor)}" placeholder="cód. SA2" ${o.codigoFornecedor ? 'disabled' : ''}></label>
+      <label><span>Loja (C7_LOJA) <b>*</b></span><input id="loja-${o.id}" value="${esc(o.lojaFornecedor)}" disabled></label>
+      <label><span>Cond. pagamento (C7_CONDPAG) <b>*</b></span><input id="cond-${o.id}" value="${esc(o.condicaoPagamento)}" placeholder="ex.: 028"></label>
+      <label><span>Centro de custo (C7_CC) <b>*</b></span><input id="cc-${o.id}" value="${esc(o.centroCusto)}" placeholder="ex.: CC-1010"></label>
+      <label><span>Armazém (C7_LOCAL)</span><input id="arm-${o.id}" value="${esc(o.armazem)}"></label>
+      <label><span>Data de entrega (C7_DATPRF)</span><input id="dt-${o.id}" type="date" value="${dtEntrega}"></label>
+      <label><span>Observações (C7_OBS)</span><input id="obs-${o.id}" value="${esc(o.observacoes)}" placeholder="opcional"></label>
+    </div>
+    <div style="margin-top:10px"><button class="ghost" onclick="salvar('${o.id}')">Salvar dados</button></div>
+
+    ${o.itens.length ? `
+    <table style="margin-top:14px">
+      <tr><th>Item (C7_ITEM)</th><th>Cód. NF</th><th>Descrição</th><th>Produto (C7_PRODUTO)</th><th>UM</th><th>Qtde (C7_QUANT)</th><th>Preço (C7_PRECO)</th><th>Total (C7_TOTAL)</th></tr>
+      ${o.itens.map(i => `
+        <tr>
+          <td>${String(i.sequencia).padStart(4, '0')}</td><td>${esc(i.codigoProdutoFornecedor)}</td><td>${esc(i.descricao)}</td>
+          <td>${i.vinculado
+              ? `<span class="badge b-ok">${esc(i.codigoProduto)}</span> ${esc(i.descricaoProtheus)}`
+              : `<input placeholder="cód. SB1" style="width:90px" id="v-${o.id}-${i.sequencia}">
+                 <button class="ghost" onclick="vincular('${o.id}', ${i.sequencia})">Vincular</button>`}</td>
+          <td>${esc(i.unidade)}</td><td>${fmtQ(i.quantidade)}</td><td>${fmt(i.valorUnitario)}</td><td>${fmt(i.valorTotal)}</td>
+        </tr>`).join('')}
+    </table>` : '<div class="muted" style="margin-top:12px">Sem itens (NF em PDF) — inclua os itens abaixo.</div>'}
+
+    <div class="addItem">
+      <label class="muted">Produto (SB1)<br><input id="ai-cod-${o.id}" placeholder="ex.: SV0100" style="width:110px"></label>
+      <label class="muted">Qtde<br><input id="ai-qtd-${o.id}" type="number" step="any" style="width:80px"></label>
+      <label class="muted">Vlr. unitário<br><input id="ai-vlr-${o.id}" type="number" step="any" style="width:100px"></label>
+      <button class="ghost" onclick="addItem('${o.id}')">+ Incluir item</button>
+    </div>
+
+    ${o.pendencias.length
+      ? `<ul class="pend">${o.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`
+      : '<div class="okmsg">✓ Todas as informações exigidas pelo Protheus estão preenchidas e validadas.</div>'}
+
+    <div style="margin-top:16px;display:flex;gap:12px;align-items:center">
+      <button class="submit" ${pronto || o.status === 'ErroEnvio' ? '' : 'disabled'} onclick="submeter('${o.id}')">
+        Submeter → gravar pedido no Protheus
+      </button>
+      <a class="muted" href="/api/ordens/${o.id}/protheus" target="_blank">pré-visualizar arquivo MATA120</a>
+    </div>`;
+}
+
+function renderCriadas() {
   const el = document.getElementById('criadas');
-  if (!ordens.length) { el.innerHTML = '<span class="muted">Nenhum pedido criado ainda.</span>'; return; }
+  const criadas = ordens.filter(o => o.status === 'CriadaProtheus');
+  if (!criadas.length) { el.innerHTML = '<span class="muted">Nenhum pedido criado ainda.</span>'; return; }
   el.innerHTML = `<table>
-    <tr><th>Pedido Protheus</th><th>NF origem</th><th>Fornecedor</th><th>Cond. pgto</th><th>C. custo</th><th>Valor</th><th>Paradigma (EAI2)</th></tr>
-    ${ordens.map(o => `
+    <tr><th>Pedido (SC7)</th><th>NF origem</th><th>Fornecedor</th><th>C. custo</th><th>Valor</th><th>Arquivo Protheus</th><th>Paradigma (EAI2)</th></tr>
+    ${criadas.map(o => `
       <tr>
-        <td><span class="badge b-ok">SC7 ${esc(o.numeroProtheus)}</span></td>
+        <td><span class="badge b-ok">${esc(o.numeroProtheus)}</span></td>
         <td>${esc(o.numeroNota)}</td>
         <td>${esc(o.codigoFornecedor)}/${esc(o.lojaFornecedor)} — ${esc(o.razaoSocialFornecedor)}</td>
-        <td>${esc(o.condicaoPagamento) || '—'}</td>
         <td>${esc(o.centroCusto) || '—'}</td>
         <td>${fmt(o.valorTotal)}</td>
+        <td><a href="/api/ordens/${o.id}/protheus">baixar MATA120.json</a></td>
         <td class="muted">${esc(o.protocoloParadigma) || '—'} ${o.mensagemEai ? `· <a href="/api/ordens/${o.id}/eai" target="_blank">XML</a>` : ''}</td>
       </tr>`).join('')}
   </table>`;
 }
 
 async function post(url, body) {
-  const r = await fetch(url, {
-    method: body !== undefined ? 'POST' : 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body !== undefined ? JSON.stringify(body) : undefined
-  });
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.erro ?? 'Falha na operação.');
   return data;
 }
 
 async function salvar(id) {
-  const fornInput = document.getElementById(`forn-${id}`);
+  const g = suf => document.getElementById(`${suf}-${id}`);
+  const fornInput = g('forn');
   const body = {
     codigoFornecedor: fornInput.disabled ? null : fornInput.value.trim() || null,
-    condicaoPagamento: document.getElementById(`cond-${id}`).value,
-    centroCusto: document.getElementById(`cc-${id}`).value,
-    observacoes: document.getElementById(`obs-${id}`).value
+    condicaoPagamento: g('cond').value,
+    centroCusto: g('cc').value,
+    observacoes: g('obs').value,
+    filial: g('fil').value,
+    armazem: g('arm').value,
+    dataEntrega: g('dt').value || null
   };
   try {
     const r = await fetch(`/api/ordens/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -245,7 +297,8 @@ async function addItem(id) {
 async function submeter(id) {
   try {
     const o = await post(`/api/ordens/${id}/submeter`);
-    toast(`Pedido de compra ${o.numeroProtheus} aberto no Protheus.`);
+    toast(`Pedido ${o.numeroProtheus} gravado no Protheus (MATA120).`);
+    aberta = null;
   } catch (e) { toast(e.message); }
   carregarTudo();
 }
@@ -259,13 +312,14 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); enviarTo
 fileInput.onchange = () => { enviarTodos([...fileInput.files]); fileInput.value = ''; };
 
 async function enviarTodos(files) {
+  let ok = 0, falha = 0;
   for (const f of files) {
     const fd = new FormData(); fd.append('arquivo', f);
     const r = await fetch('/api/notas/upload', { method: 'POST', body: fd });
-    const body = await r.json();
-    if (r.ok) toast(`NF ${body.nota.numero ?? ''} importada — rascunho com ${body.rascunho.pendencias.length} pendência(s).`);
-    else toast(`${f.name}: ${body.erro ?? 'falha no processamento.'}`);
+    if (r.ok) ok++;
+    else { falha++; const body = await r.json().catch(() => ({})); toast(`${f.name}: ${body.erro ?? 'falha no processamento.'}`); }
   }
+  if (ok) toast(`${ok} nota(s) importada(s) — rascunhos gerados na tabela abaixo.${falha ? ` ${falha} falhou(aram).` : ''}`);
   carregarTudo();
 }
 

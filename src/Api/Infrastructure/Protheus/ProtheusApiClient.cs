@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -111,25 +110,9 @@ public class ProtheusApiClient(HttpClient http, IConfiguration config, ILogger<P
 
     public async Task<string> CriarPedidoCompraAsync(OrdemCompra ordem, CancellationToken ct = default)
     {
-        var inv = CultureInfo.InvariantCulture;
-        var payload = JsonSerializer.Serialize(new
-        {
-            fornecedor = ordem.CodigoFornecedor,
-            loja = ordem.LojaFornecedor,
-            condPgto = ordem.CondicaoPagamento,
-            centroCusto = ordem.CentroCusto,
-            observacoes = ordem.Observacoes,
-            notaOrigem = ordem.NumeroNota,
-            itens = ordem.Itens.Select(i => new
-            {
-                item = i.Sequencia.ToString("D4"),
-                produto = i.CodigoProduto,
-                um = i.Unidade,
-                quantidade = i.Quantidade.ToString(inv),
-                precoUnitario = i.ValorUnitario.ToString(inv),
-                total = i.ValorTotal.ToString(inv)
-            })
-        });
+        // Payload no formato da rotina automática MATA120 (TDN PCOM04018). A ponte
+        // ADVPL/TL++ no Protheus desserializa aCabec/aItens e chama o MSExecAuto.
+        var payload = ordem.PayloadProtheus ?? Mata120PayloadBuilder.Build(ordem);
 
         using var req = await CriarRequisicaoAsync(HttpMethod.Post, "rest/pedidos", ct);
         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");

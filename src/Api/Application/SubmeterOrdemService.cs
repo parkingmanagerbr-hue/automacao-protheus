@@ -29,6 +29,9 @@ public class SubmeterOrdemService(IProtheusClient protheus, IParadigmaClient par
         if (req.CondicaoPagamento is not null) ordem.CondicaoPagamento = NuloSeVazio(req.CondicaoPagamento);
         if (req.CentroCusto is not null) ordem.CentroCusto = NuloSeVazio(req.CentroCusto);
         if (req.Observacoes is not null) ordem.Observacoes = NuloSeVazio(req.Observacoes);
+        if (req.Filial is not null && !string.IsNullOrWhiteSpace(req.Filial)) ordem.Filial = req.Filial.Trim();
+        if (req.Armazem is not null && !string.IsNullOrWhiteSpace(req.Armazem)) ordem.Armazem = req.Armazem.Trim();
+        if (req.DataEntrega is not null) ordem.DataEntrega = req.DataEntrega;
 
         return ordem;
     }
@@ -83,6 +86,9 @@ public class SubmeterOrdemService(IProtheusClient protheus, IParadigmaClient par
 
         try
         {
+            // Gera o arquivo no formato da rotina automática MATA120 (o que será gravado no Protheus)
+            ordem.PayloadProtheus = Mata120PayloadBuilder.Build(ordem);
+
             // Abre o pedido de compra (SC7) no Protheus — o "submete, abre a ordem" do processo.
             ordem.NumeroProtheus = await protheus.CriarPedidoCompraAsync(ordem, ct);
             ordem.Status = StatusOrdem.CriadaProtheus;
@@ -123,5 +129,6 @@ public class SubmeterOrdemService(IProtheusClient protheus, IParadigmaClient par
     private static string? NuloSeVazio(string v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 }
 
-public record AtualizarRascunhoRequest(string? CodigoFornecedor, string? CondicaoPagamento, string? CentroCusto, string? Observacoes);
+public record AtualizarRascunhoRequest(string? CodigoFornecedor, string? CondicaoPagamento, string? CentroCusto, string? Observacoes,
+    string? Filial = null, string? Armazem = null, DateTime? DataEntrega = null);
 public record AdicionarItemRequest(string CodigoProduto, decimal Quantidade, decimal ValorUnitario);

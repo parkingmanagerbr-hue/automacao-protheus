@@ -21,13 +21,19 @@ public class OrdemCompra
     /// <summary>Número do pedido no Protheus — preenchido somente após a submissão.</summary>
     public string? NumeroProtheus { get; set; }
 
+    public string Filial { get; set; } = "01";
     public string? CodigoFornecedor { get; set; }
     public string LojaFornecedor { get; set; } = "01";
     public string? CnpjFornecedor { get; set; }
     public string? RazaoSocialFornecedor { get; set; }
     public string? CondicaoPagamento { get; set; }
     public string? CentroCusto { get; set; }
+    public string Armazem { get; set; } = "01";
+    public DateTime? DataEntrega { get; set; }
     public string? Observacoes { get; set; }
+
+    /// <summary>Arquivo gerado na submissão — payload MATA120 (ExecAuto) para gravar no Protheus.</summary>
+    public string? PayloadProtheus { get; set; }
 
     public StatusOrdem Status { get; set; } = StatusOrdem.Rascunho;
     public DateTime CriadaEm { get; set; } = DateTime.UtcNow;

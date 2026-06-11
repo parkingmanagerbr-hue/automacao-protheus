@@ -74,6 +74,15 @@ api.MapPost("/ordens/{id:guid}/itens", (Guid id, AdicionarItemRequest req, Subme
 api.MapPost("/ordens/{id:guid}/submeter", (Guid id, SubmeterOrdemService service, CancellationToken ct) =>
     Executar(() => service.SubmeterAsync(id, ct)));
 
+// Arquivo gerado para o Protheus (payload MATA120/ExecAuto) — download
+api.MapGet("/ordens/{id:guid}/protheus", (Guid id, InMemoryStore store) =>
+{
+    if (!store.Ordens.TryGetValue(id, out var ordem)) return Results.NotFound();
+    var payload = ordem.PayloadProtheus ?? Mata120PayloadBuilder.Build(ordem);
+    return Results.File(System.Text.Encoding.UTF8.GetBytes(payload), "application/json",
+        $"MATA120_NF{ordem.NumeroNota ?? "sem-numero"}_{(ordem.NumeroProtheus ?? "rascunho")}.json");
+});
+
 api.MapGet("/ordens/{id:guid}/eai", (Guid id, InMemoryStore store) =>
     store.Ordens.TryGetValue(id, out var ordem) && ordem.MensagemEai is not null
         ? Results.Text(ordem.MensagemEai, "application/xml")
